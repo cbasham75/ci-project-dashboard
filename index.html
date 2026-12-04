@@ -352,6 +352,7 @@
   .card .due.overdue{color:var(--red);font-weight:600;}
   .card .pmbar{height:4px;border-radius:3px;background:var(--line-soft);margin-top:7px;overflow:hidden;}
   .card .pmbar > i{display:block;height:100%;background:var(--green);}
+  .search-tag{font-size:10.5px;color:var(--amber, #b7791f);font-weight:600;margin:-3px 0 5px;}
   .tile-badges{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px;}
   .card.card-mini{padding:6px 10px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;}
   .card-mini .mini-chev{color:var(--ink-soft);}
@@ -428,6 +429,13 @@
   tr.est-drop-before td{box-shadow:inset 0 2px 0 var(--blue);}
   tr.est-drop-after td{box-shadow:inset 0 -2px 0 var(--blue);}
   .est-sub.est-drop-sub{outline:2px dashed var(--blue);outline-offset:-2px;}
+  .actuals-tbl td,.actuals-tbl th{padding:4px 6px;border-bottom:1px solid var(--border,#e5e5e5);}
+  .actuals-tbl .num{text-align:right;font-family:'IBM Plex Mono',monospace;white-space:nowrap;}
+  .var-good{color:var(--green);}
+  .var-bad{color:var(--red);}
+  .est-ne{color:#b7791f;font-weight:800;font-size:13px;}
+  .est-ne[hidden]{display:inline-block;visibility:hidden;}
+  .est-ne-pop{position:fixed;z-index:200;background:#fff;border:1px solid var(--border,#ccc);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);padding:10px;display:flex;flex-direction:column;gap:6px;max-width:300px;font-size:12px;}
   .est-mv{border:none;background:none;cursor:pointer;color:var(--ink-soft);font-size:10px;padding:1px 3px;}
   .est-foot{display:flex;gap:22px;flex-wrap:wrap;align-items:center;padding:12px 20px;border-top:2px solid var(--line);background:var(--paper-raised);font-size:12px;color:var(--ink-soft);}
   .est-foot strong{display:block;font-size:15px;color:var(--ink);font-family:'IBM Plex Mono',monospace;}
@@ -667,7 +675,7 @@
       </div>
     </div>
     <div class="header-search">
-      <input type="text" id="searchInput" placeholder="🔎 Search name, customer, or #…">
+      <input type="text" id="searchInput" placeholder="🔎 Search name, customer, GC, address, permit, contact…">
       <button type="button" id="searchClearBtn" class="search-clear" title="Clear search" aria-label="Clear search" style="display:none;">✕</button>
     </div>
     <div class="topbar-right">
@@ -724,6 +732,7 @@
 <div class="calendar" id="projCalView" style="display:none;"></div>
 <div id="publicForm"></div>
 <div id="signageView" style="display:none;"></div>
+<div class="overlay" id="libProjOverlay" style="z-index:76;"><div class="modal" id="libProjModal" style="max-width:760px;"></div></div>
 <div class="overlay" id="sameCoOverlay" style="z-index:75;"><div class="modal" id="sameCoModal" style="max-width:460px;"></div></div>
 <div id="updateBar" style="display:none;"></div>
 
@@ -958,7 +967,7 @@
     DEFAULT_ROLES: [{key:"billing",label:"Billing",people:["Hollie Treese"]},{key:"sales",label:"Sales",people:["Tyler Murray"]},{key:"estimates",label:"Estimates",people:["Chris Basham"]},{key:"ops",label:"Ops/Projects",people:["Hali McNair","Kerry Peace"]}],
     DEFAULT_ALERT_ROUTES: {estimateCompleteFallback:"sales"},
     // Shown small in the header so you can tell which version loaded. Bump with every delivery: whole number = big change, decimal = small change.
-    APP_VERSION: "7.2",
+    APP_VERSION: "7.3",
     CALENDAR_DEFAULT_MODE: "rolling",   // "rolling" (weeks) or "month"
     CAL_WEEKS_BEFORE: 1,                // rolling view: weeks shown before the current week
     CAL_WEEKS_AFTER: 3,                 // rolling view: weeks shown after the current week
@@ -1125,6 +1134,7 @@
     ["woNumber","handoffDate","buildingArea","gcPm","clientOwner","clientRep","coordinator","preconName","fieldLead","materialsNotes","riskItems"].forEach(function(k){
       if(typeof pc[k] !== "string") pc[k] = "";
     });
+    if(!Array.isArray(pc.bom)) pc.bom = [];
     if(!pc.systems || typeof pc.systems !== "object"){
       var d = c.divisions || {};
       pc.systems = {scs:{on:!!d.scs,desc:""}, lv:{on:false,desc:""}, av:{on:!!d.av,desc:""}, access:{on:!!d.security,desc:""}, other:{on:false,desc:""}};
@@ -1608,12 +1618,67 @@
   }
 
   /* ---------------- Rendering: board ---------------- */
+  // Search: every word must match somewhere (name, number, customer, GC / bidders, address, permits, contacts, people, WO numbers). Notes are left out on purpose.
+  var searchTags = {};
+  function personFields(o){
+    var out = [];
+    if(o && typeof o === "object") Object.keys(o).forEach(function(k){ if(typeof o[k] === "string" && o[k]) out.push(o[k]); });
+    return out;
+  }
+  function searchFieldsProject(c){
+    var pc = c.projectCreated || {}, pm = c.pm || {}, f = [];
+    function add(label, v){ if(Array.isArray(v)) v.forEach(function(x){ add(label, x); }); else if(v !== undefined && v !== null && String(v).trim()) f.push([label, String(v)]); }
+    add("Name", c.projectName); add("Number", c.id); add("Customer", c.projectCustomer);
+    add("Customer", (c.directCustomers||[]).map(function(x){ return x && x.name; }));
+    add("GC / contractor", pc.winningContractor);
+    add("Bidder", (c.submittedTo||[]).map(function(x){ return x && x.name; }));
+    add("Subcontractor", (c.subcontractors||[]).map(function(x){ return x && (x.name || x.company); }));
+    add("Address", c.address);
+    add("Permit", [pc.permitNumber, pc.buildingPermitNumber]);
+    (pc.contacts||[]).forEach(function(x){ add("Contact", personFields(x)); });
+    add("Contact", personFields(pm.apContact));
+    add("People", [c.salesperson, pc.pmName, pc.coordinator, pc.fieldLead, pc.preconName]);
+    add("People", (c.estimateVersions||[]).map(function(v){ return v && v.estimator; }));
+    add("Work order", pc.woNumber);
+    return f;
+  }
+  function searchFieldsService(j){
+    var f = [];
+    function add(label, v){ if(Array.isArray(v)) v.forEach(function(x){ add(label, x); }); else if(v !== undefined && v !== null && String(v).trim()) f.push([label, String(v)]); }
+    add("Name", j.jobName); add("Number", j.id); add("Customer", j.customer); add("Address", j.address);
+    add("Permit", [j.permitNumber, j.buildingPermitNumber]);
+    (j.contacts||[]).forEach(function(x){ add("Contact", personFields(x)); });
+    add("People", [j.assignedTo]); add("People", j.techs || []);
+    (j.workOrders||[]).forEach(function(w){ add("Work order", [w.id, w.number]); });
+    return f;
+  }
+  function runSearch(fields){
+    var q = String(searchQuery || "").toLowerCase().trim();
+    if(q.length < 2) return {ok:true, tags:[]};
+    var words = q.split(/\s+/).filter(Boolean), tags = [];
+    var low = fields.map(function(x){ var t = x[1].toLowerCase(); return {label:x[0], t:t, d:t.replace(/\D/g, "")}; });
+    for(var i = 0; i < words.length; i++){
+      var w = words[i], wd = w.replace(/\D/g, ""), hit = null;
+      for(var k = 0; k < low.length; k++){
+        if(low[k].t.indexOf(w) !== -1 || (wd.length >= 3 && wd.length === w.replace(/[\s().+-]/g, "").length && low[k].d.indexOf(wd) !== -1)){
+          if(!hit) hit = low[k].label;
+          if(low[k].label !== "Name" && low[k].label !== "Number"){ hit = low[k].label; break; }
+        }
+      }
+      if(!hit) return {ok:false, tags:[]};
+      if(hit !== "Name" && hit !== "Number" && tags.indexOf(hit) === -1) tags.push(hit);
+    }
+    return {ok:true, tags:tags};
+  }
   function matchesSearch(c){
-    if(!searchQuery) return true;
-    var q = searchQuery.toLowerCase();
-    return (c.projectName||"").toLowerCase().indexOf(q) !== -1 ||
-      (c.projectCustomer||"").toLowerCase().indexOf(q) !== -1 ||
-      (c.id||"").toLowerCase().indexOf(q) !== -1;
+    if(!searchQuery){ delete searchTags[c.id]; return true; }
+    var r = runSearch(searchFieldsProject(c));
+    if(r.ok) searchTags[c.id] = r.tags; else delete searchTags[c.id];
+    return r.ok;
+  }
+  function searchTagHtml(id){
+    var t = searchQuery && searchTags[id];
+    return (t && t.length) ? '<div class="search-tag">🔎 matched: ' + esc(t.join(", ")) + '</div>' : "";
   }
 
   var COLSORT_KEY = "ci_col_sort_v1", colSort = {};
@@ -1694,7 +1759,7 @@
   /* ---------------- Work orders (printable) ---------------- */
   /* ---------------- Work order: labor hours and SOW updates ---------------- */
   // Labor hours of the latest estimate version, leaving out PM / Travel / Misc (by section and by name), then the allotted share.
-  function woLaborHours(c){
+  function woLaborHoursEst(c){
     var vers = c.estimateVersions || [], v = vers[vers.length - 1];
     if(!v) return null;
     var re = new RegExp("\\b(" + CONFIG.WO_EXCLUDE_WORDS + ")\\b", "i");
@@ -1716,6 +1781,32 @@
     if(!has){ total = Number(v.laborHours) || 0; fromVersion = true; if(!total) return null; }
     var counted = total - excluded;
     return {total:total, excluded:excluded, counted:counted, allotted:Math.round(counted * CONFIG.WO_ALLOT_PCT / 100 * 10) / 10, pct:CONFIG.WO_ALLOT_PCT, fromVersion:fromVersion};
+  }
+  // The PM can overwrite the estimate-based number in Project Setup; the work order then uses (and says it uses) the PM's number.
+  function woLaborHours(c){
+    var base = woLaborHoursEst(c), pc = c.projectCreated || {}, ov = pc.laborHoursPm;
+    if(ov === undefined || ov === null || ov === "" || isNaN(Number(ov))) return base;
+    var o = base ? Object.assign({}, base) : {total:0, excluded:0, counted:0, allotted:0, pct:CONFIG.WO_ALLOT_PCT, fromVersion:false};
+    o.estAllotted = base ? base.allotted : 0; o.allotted = Math.round(Number(ov) * 10) / 10; o.pmSet = true; o.pmBy = pc.laborHoursBy || "";
+    return o;
+  }
+  // Bill of materials: starts from the latest estimate's material lines (no prices), then the PM edits it freely.
+  function bomFromEstimate(c){
+    var vers = c.estimateVersions || [], v = vers[vers.length - 1], out = [], idx = {};
+    if(!v || !v.estimate || !Array.isArray(v.estimate.sections)) return out;
+    v.estimate.sections.forEach(function(sec){
+      if(sec.off === true) return;
+      (sec.subsections || []).forEach(function(sub){
+        (sub.items || []).forEach(function(it){
+          if(it.type === "labor") return;
+          var d = String(it.description || "").trim(); if(!d) return;
+          var unit = String(it.unit || "ea").trim(), key = d.toLowerCase() + "|" + unit.toLowerCase();
+          if(idx[key] !== undefined){ out[idx[key]].qty = Math.round((out[idx[key]].qty + (Number(it.qty) || 0)) * 1000) / 1000; }
+          else { idx[key] = out.length; out.push({id:uid(), item:d, qty:Number(it.qty) || 0, unit:unit}); }
+        });
+      });
+    });
+    return out;
   }
   function sowLabel(u){ return (u.type || "Update") + (u.number ? " " + u.number : ""); }
   var sowEdit = -1;
@@ -1770,6 +1861,7 @@
       scope:pc.scopeOfWork || "",
       milestones:MILESTONE_DEFS.map(function(m){ return {label:m.label, value:pc.milestones[m.key]}; }),
       materials:pc.materialsNotes,
+      bom:(pc.bom || []).filter(function(b){ return b && String(b.item || "").trim(); }),
       siteItems:siteItems,
       risks:(pc.riskItems || "").split("\n").map(function(x){ return x.trim(); }).filter(Boolean),
       contacts:(pc.contacts||[]).map(function(x){ return x.name; }).filter(Boolean),
@@ -1825,8 +1917,10 @@
         bar("HAND-OFF &amp; OWNERSHIP") +
         '<table class="ho-tbl"><tr>' + w.owners.map(function(o){ return '<th>' + o[0] + '</th>'; }).join("") + '</tr><tr>' +
           w.owners.map(function(o){ return '<td>' + (o[1] ? esc(o[1]) : '—') + '</td>'; }).join("") + '</tr></table>' +
-        (w.laborHours ? bar("LABOR HOURS") + '<div class="ho-text"><b>Allotted: ' + w.laborHours.allotted + ' hrs</b> &nbsp;<span style="font-size:10px;color:#555;">' + w.laborHours.pct + '% of ' + Math.round(w.laborHours.counted * 10) / 10 + ' estimated field hrs' +
-          (w.laborHours.excluded ? ' (' + Math.round(w.laborHours.excluded * 10) / 10 + ' hrs PM / travel / misc not counted)' : '') + (w.laborHours.fromVersion ? ' — from the version Hours field' : '') + '</span></div>' : '') +
+        (w.laborHours ? bar("LABOR HOURS") + (w.laborHours.pmSet
+          ? '<div class="ho-text"><b>Allotted: ' + w.laborHours.allotted + ' hrs</b> &nbsp;<span style="font-size:10px;color:#555;">Set by the Project Manager' + (w.laborHours.pmBy ? ' (' + esc(w.laborHours.pmBy) + ')' : '') + (w.laborHours.estAllotted ? ' · estimate-based figure was ' + w.laborHours.estAllotted + ' hrs' : '') + '</span></div>'
+          : '<div class="ho-text"><b>Allotted: ' + w.laborHours.allotted + ' hrs</b> &nbsp;<span style="font-size:10px;color:#555;">' + w.laborHours.pct + '% of ' + Math.round(w.laborHours.counted * 10) / 10 + ' estimated field hrs' +
+          (w.laborHours.excluded ? ' (' + Math.round(w.laborHours.excluded * 10) / 10 + ' hrs PM / travel / misc not counted)' : '') + (w.laborHours.fromVersion ? ' — from the version Hours field' : '') + '</span></div>') : '') +
         bar("SCOPE OF WORK BY SYSTEM") +
         (sysAny ? w.systems.filter(function(x){ return x.on; }).map(function(x){
           return '<div class="ho-sys">☒ <b>' + esc(x.label) + '</b> &nbsp;<span>' + esc(x.desc) + '</span></div>';
@@ -1837,6 +1931,8 @@
         }).join("") : '') +
         (milestoneRows.length ? bar("SCHEDULE &amp; MILESTONES") + milestoneRows.map(function(m){ return '<div class="ho-ms"><b>' + esc(m.label) + ':</b> ' + esc(m.value) + '</div>'; }).join("") : '') +
         (w.materials ? bar("MATERIALS &amp; PROCUREMENT") + '<div class="ho-text">' + esc(w.materials) + '</div>' : '') +
+        (w.bom && w.bom.length ? bar("BILL OF MATERIALS") + '<table class="ho-tbl"><tr><th style="width:68%;">Item</th><th style="width:16%;">Qty</th><th style="width:16%;">Unit</th></tr>' +
+          w.bom.map(function(b){ return '<tr style="page-break-inside:avoid;"><td>' + esc(b.item) + '</td><td>' + esc(String(b.qty === undefined || b.qty === null ? "" : b.qty)) + '</td><td>' + esc(b.unit || "") + '</td></tr>'; }).join("") + '</table>' : '') +
         (siteItems.length ? bar("SITE ACCESS &amp; CRITICAL INFO") + '<div class="ho-grey">' + siteItems.map(function(t,i){ return '<div>' + (i+1) + '. ' + esc(t) + '</div>'; }).join("") + '</div>' : '') +
         (risks.length ? bar("RISK &amp; WATCH ITEMS") + risks.map(function(r){ return '<div class="ho-risk"><span>☐</span> ' + esc(r) + '</div>'; }).join("") : '') +
         '<div class="wo-signoff" style="display:none;">' +
@@ -2143,10 +2239,10 @@
     return "SJ-" + yy + "-" + String(max + 1).padStart(4, "0");
   }
   function matchesServiceSearch(j){
-    if(!searchQuery) return true;
-    var q = searchQuery.toLowerCase();
-    return (j.jobName||"").toLowerCase().indexOf(q) !== -1 || (j.customer||"").toLowerCase().indexOf(q) !== -1 ||
-      (j.address||"").toLowerCase().indexOf(q) !== -1 || (j.id||"").toLowerCase().indexOf(q) !== -1;
+    if(!searchQuery){ delete searchTags[j.id]; return true; }
+    var r = runSearch(searchFieldsService(j));
+    if(r.ok) searchTags[j.id] = r.tags; else delete searchTags[j.id];
+    return r.ok;
   }
 
   var sjExpanded = {};
@@ -2187,7 +2283,7 @@
       el.innerHTML =
         '<div class="pn"><span>' + esc(j.id) + '</span><span class="divisions">' + tags.map(function(t){ return '<span>' + t + '</span>'; }).join("") + '</span></div>' +
         '<div class="name">' + esc(j.jobName || "Untitled") + '</div>' +
-        '<div class="sub">' + esc(j.customer || "—") + '</div>' +
+        '<div class="sub">' + esc(j.customer || "—") + '</div>' + searchTagHtml(j.id) +
         ((j.techs && j.techs.length) ? '<div class="sub">🔧 ' + esc(j.techs.join(", ")) + '</div>' : '') +
         (j.multiWo && j.workOrders.length ? '<div class="sub">' + j.workOrders.length + ' work order' + (j.workOrders.length === 1 ? '' : 's') + '</div>' : '') +
         (j.completion.complete ? '<div style="margin:4px 0;"><span class="badge">✓ Complete</span>' + (j.completion.invoiced ? ' <span class="badge">Invoiced</span>' : '') + '</div>' : '') +
@@ -2875,6 +2971,50 @@
       (winCoOpen ? '<div class="subcard co-summary">' + companySummaryHtml(co) + '</div>' : '') + '</div>';
   }
 
+  // Every project where this Library company shows up, and in what role.
+  function companyProjects(co){
+    var k = normCoName(co.name), out = [];
+    if(!k) return out;
+    var wonIdx = COLUMNS.findIndex(function(x){ return x.key === "project_created"; });
+    cards.forEach(function(c){
+      var pc = c.projectCreated || {}, roles = [];
+      function add(r){ if(roles.indexOf(r) === -1) roles.push(r); }
+      if(normCoName(c.projectCustomer) === k) add("Customer");
+      (c.directCustomers || []).forEach(function(d){ if(d && normCoName(d.name) === k) add("Customer / GC"); });
+      if(normCoName(pc.winningContractor) === k || (pc.companyId && pc.companyId === co.id)) add("Winning contractor");
+      (c.submittedTo || []).forEach(function(b){ if(b && normCoName(b.name) === k) add("Bid submitted to"); });
+      (c.subcontractors || []).forEach(function(b){ if(b && normCoName(b.name || b.company) === k) add("Subcontractor"); });
+      if(!roles.length) return;
+      var idx = COLUMNS.findIndex(function(x){ return x.key === c.status; }), lost = c.hla && (c.hla.status === "lost" || c.hla.status === "hold" || c.hla.status === "archived");
+      var col = COLUMNS[idx];
+      out.push({card:c, roles:roles, won:idx >= wonIdx && !lost, status:(c.hla && c.hla.status) ? hlaLabel(c.hla.status) : (col ? col.label : c.status), value:tileValue(c)});
+    });
+    out.sort(function(a, b){ return (b.won - a.won) || String(b.card.id).localeCompare(String(a.card.id)); });
+    return out;
+  }
+  var libProjFilter = "all";
+  function showCompanyProjects(co){
+    var list = companyProjects(co), modal = document.getElementById("libProjModal");
+    function draw(){
+      var shown = list.filter(function(r){ return libProjFilter === "all" || (libProjFilter === "won" ? r.won : !r.won); });
+      var wonTotal = list.filter(function(r){ return r.won; }).reduce(function(sum, r){ return sum + (Number(totalValue(r.card)) || 0); }, 0);
+      modal.innerHTML = '<div class="modal-head"><h2 style="margin:0;font-size:17px;">📁 Projects with ' + esc(co.name) + '</h2><button class="close-x" id="libProjX">✕</button></div>' +
+        '<div class="inline-row" style="margin-bottom:10px;"><select id="libProjFilter" class="compact-input">' +
+          '<option value="all"' + (libProjFilter === "all" ? " selected" : "") + '>All (' + list.length + ')</option>' +
+          '<option value="won"' + (libProjFilter === "won" ? " selected" : "") + '>Won / complete (' + list.filter(function(r){ return r.won; }).length + ')</option>' +
+          '<option value="bid"' + (libProjFilter === "bid" ? " selected" : "") + '>Bids / not won (' + list.filter(function(r){ return !r.won; }).length + ')</option></select>' +
+          '<span style="font-size:12px;color:var(--ink-soft);">Won contract value: <b>' + money(wonTotal) + '</b></span></div>' +
+        (shown.length ? '<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><tr style="text-align:left;color:var(--ink-soft);font-size:11px;"><th>No.</th><th>Project</th><th>Role</th><th>Status</th><th style="text-align:right;">Value</th><th></th></tr>' +
+          shown.map(function(r){
+            return '<tr style="border-top:1px solid var(--border,#e5e5e5);"><td class="mono" style="padding:5px 4px;">' + esc(r.card.id) + '</td><td>' + esc(r.card.projectName || "Untitled") + '</td><td>' + esc(r.roles.join(", ")) + '</td><td>' + esc(r.status) + '</td>' +
+              '<td style="text-align:right;font-family:\'IBM Plex Mono\',monospace;">' + money(r.won ? totalValue(r.card) : r.value) + '</td><td style="text-align:right;"><button class="btn small" data-lp-open="' + esc(r.card.id) + '">Open</button></td></tr>';
+          }).join("") + '</table>' : '<div class="note-empty">No projects found for this company' + (libProjFilter === "all" ? "." : " in this filter.") + '</div>');
+      modal.querySelector("#libProjX").addEventListener("click", function(){ closeOverlay("libProjOverlay"); });
+      modal.querySelector("#libProjFilter").addEventListener("change", function(e){ libProjFilter = e.target.value; draw(); });
+      modal.querySelectorAll("[data-lp-open]").forEach(function(b){ b.addEventListener("click", function(){ closeOverlay("libProjOverlay"); openDetail(b.dataset.lpOpen); }); });
+    }
+    libProjFilter = "all"; draw(); openOverlay("libProjOverlay");
+  }
   function renderLibrary(){
     var el = document.getElementById("libraryView");
     var sorted = libraryCompanies.slice().sort(function(a,b){ return (a.name||"").localeCompare(b.name||""); });
@@ -2915,6 +3055,7 @@
           '<div class="inline-row"><button class="btn primary" id="libSaveBtn">💾 Save company</button>' +
           '<button class="btn" id="libCloseBtn" title="Close this company file">✕ Close</button>' +
           '<button class="btn" id="libReqBtn">📨 Request info from customer</button>' +
+          '<button class="btn" id="libProjBtn" title="Projects where this company is the customer, GC / contractor or a bidder">📁 Projects</button>' +
           '<button class="btn" id="libDeleteBtn" style="color:var(--red);">Delete</button></div>' +
         '</div>');
     }
@@ -2932,6 +3073,7 @@
 
     infoReqWire(el, sel);
     libTechsWire(el);
+    var lpb = el.querySelector("#libProjBtn"); if(lpb && sel) lpb.addEventListener("click", function(){ showCompanyProjects(sel); });
     var lcb = el.querySelector("#libCloseBtn"); if(lcb) lcb.addEventListener("click", function(){ libSelectedId = ""; irReset(); renderLibrary(); });
     el.querySelector("#libBackBtn").addEventListener("click", showBoard);
     el.querySelector("#libRefreshBtn").addEventListener("click", function(){
@@ -3655,6 +3797,7 @@
       '</span></div>' +
       '<div class="name">' + esc(card.projectName || "Untitled project") + '</div>' +
       '<div class="customer">' + esc(contractorText(card)) + '</div>' +
+      searchTagHtml(card.id) +
       badgeHtml +
       versionNote +
       '<div class="foot"><span class="value">' + money(tileValue(card)) + '</span>' + dueHtml + '</div>' +
@@ -4358,11 +4501,36 @@
         }).join("") +
         '<p class="section-title" style="margin-top:12px;">Schedule &amp; milestones</p>' +
         '<div class="row2">' + MILESTONE_DEFS.map(function(m){ return t(m.label,"projectCreated.milestones." + m.key,pc.milestones[m.key]); }).join("") + '</div>' +
+        woHoursBlockHtml(c) +
         '<div class="field"><label>Materials &amp; procurement</label><textarea data-path="projectCreated.materialsNotes">' + esc(pc.materialsNotes) + '</textarea></div>' +
+        bomBlockHtml(c) +
         '<div class="field"><label>Risk &amp; watch items (one per line)</label><textarea data-path="projectCreated.riskItems">' + esc(pc.riskItems) + '</textarea></div>' +
       '</div>';
     }
     return '<div class="field"><button type="button" class="add-row-btn" id="toggleHandoffBtn">' + (handoffOpen ? "▼ Hide" : "▶ Show") + ' hand-off / work order info</button>' + body + '</div>';
+  }
+  function woHoursBlockHtml(c){
+    var est = woLaborHoursEst(c), pc = c.projectCreated, set = pc.laborHoursPm !== undefined && pc.laborHoursPm !== null && pc.laborHoursPm !== "" && !isNaN(Number(pc.laborHoursPm));
+    var shown = set ? Number(pc.laborHoursPm) : (est ? est.allotted : "");
+    return '<div class="field"><label>Labor hours <span style="font-weight:400;">(printed on the work order)</span></label>' +
+      '<div class="inline-row"><input type="number" step="0.1" min="0" id="woHrsInput" class="compact-input" style="width:110px;" value="' + esc(String(shown)) + '" placeholder="hrs"> <span>hrs</span>' +
+        (set ? ' <button type="button" class="btn small" id="woHrsReset" title="Go back to the estimate-based number">↺ Reset to estimate' + (est ? ' (' + est.allotted + ')' : '') + '</button>' : '') + '</div>' +
+      '<div style="font-size:11.5px;color:var(--ink-soft);margin-top:3px;">' + (set
+        ? 'Set by the PM' + (pc.laborHoursBy ? ' (' + esc(pc.laborHoursBy) + ')' : '') + ' — the work order uses this number.' + (est ? ' Estimate-based figure: ' + est.allotted + ' hrs.' : '')
+        : (est ? 'From the estimate: ' + est.pct + '% of ' + Math.round(est.counted * 10) / 10 + ' field hrs (PM, travel and misc not counted). Type a number to overwrite it.' : 'No estimate hours found — type the hours for the work order.')) + '</div></div>';
+  }
+  function bomBlockHtml(c){
+    var pc = c.projectCreated, bom = pc.bom || [];
+    var rows = bom.map(function(b, i){
+      return '<tr><td><input type="text" class="compact-input" data-bom="item" data-i="' + i + '" value="' + esc(b.item) + '" placeholder="Item"></td>' +
+        '<td style="width:84px;"><input type="number" step="any" class="compact-input" data-bom="qty" data-i="' + i + '" value="' + esc(String(b.qty)) + '"></td>' +
+        '<td style="width:70px;"><input type="text" class="compact-input" data-bom="unit" data-i="' + i + '" value="' + esc(b.unit || "") + '"></td>' +
+        '<td style="width:30px;"><button type="button" class="miniremove" data-bom-del="' + i + '" title="Remove">✕</button></td></tr>';
+    }).join("");
+    return '<div class="field"><label>Bill of materials <span style="font-weight:400;">(itemized on the work order — no prices)</span></label>' +
+      (bom.length ? '<table class="bom-tbl" style="width:100%;border-collapse:collapse;"><tr style="font-size:11px;color:var(--ink-soft);text-align:left;"><th>Item</th><th>Qty</th><th>Unit</th><th></th></tr>' + rows + '</table>' : '<div style="font-size:12px;color:var(--ink-soft);">No BOM yet — pull it from the estimate or add items by hand.</div>') +
+      '<div class="inline-row" style="margin-top:6px;"><button type="button" class="add-row-btn" id="bomAddBtn">+ Add item</button><button type="button" class="btn small" id="bomPullBtn">⬇ Pull from estimate</button>' +
+        (bom.length ? '<span style="font-size:11px;color:var(--ink-soft);">' + bom.length + ' item' + (bom.length === 1 ? '' : 's') + (pc.bomEdited ? ' · edited by PM' : '') + '</span>' : '') + '</div></div>';
   }
   function scopeBlockHtml(c){
     var txt = c.projectCreated.scopeOfWork || "";
@@ -4564,6 +4732,70 @@
     }).join("");
   }
 
+  // ---- Closeout: actual totals vs the latest estimate
+  function closeoutEstimateFigures(c){
+    var vers = c.estimateVersions || [], v = vers[vers.length - 1], est = v && v.estimate;
+    var re = new RegExp("\\b(" + CONFIG.WO_EXCLUDE_WORDS + ")\\b", "i");
+    var out = {has:false, laborCost:0, matCost:0, otherLabor:0, hours:0};
+    if(est && Array.isArray(est.sections)){
+      est.sections.forEach(function(sec){
+        if(sec.off === true) return;
+        var secEx = CONFIG.WO_EXCLUDE_SECTIONS.indexOf(String(sec.title || "").trim().toLowerCase()) !== -1;
+        (sec.subsections || []).forEach(function(sub){
+          (sub.items || []).forEach(function(it){
+            out.has = true;
+            var ext = (Number(it.qty) || 0) * (Number(it.unitCost) || 0);
+            if(it.type !== "labor"){ out.matCost += ext; return; }
+            if(secEx || re.test(it.description || "") || re.test(sub.title || "")) out.otherLabor += ext; else out.laborCost += ext;
+          });
+        });
+      });
+    }
+    var h = woLaborHoursEst(c); out.hours = h ? h.counted : 0;
+    return out;
+  }
+  function closeoutRows(c){
+    var f = closeoutEstimateFigures(c), a = (c.projectComplete && c.projectComplete.actuals) || {};
+    function num(x){ return (x === undefined || x === null || x === "" || isNaN(Number(x))) ? null : Number(x); }
+    var ah = num(a.laborHours), al = num(a.laborCost), am = num(a.materialCost);
+    var estLab = f.has ? f.laborCost : null, estMat = f.has ? f.matCost + f.otherLabor : null;
+    var estCost = f.has ? estLab + estMat : null, actCost = (al === null && am === null) ? null : (al || 0) + (am || 0);
+    var rev = totalValue(c), estRev = estimateTotal(c);
+    var estM = estCost === null ? null : estRev - estCost, actM = actCost === null ? null : rev - actCost;
+    return [
+      {label:"Labor hours", est:f.hours || null, act:ah, fmt:"hrs", good:"low"},
+      {label:"Labor cost", est:estLab, act:al, fmt:"$", good:"low"},
+      {label:"Material cost (incl. travel, rentals, subs)", est:estMat, act:am, fmt:"$", good:"low"},
+      {label:"Total cost", est:estCost, act:actCost, fmt:"$", good:"low", bold:true},
+      {label:"Revenue (contract + change orders)", est:estRev || null, act:rev || null, fmt:"$", good:"high"},
+      {label:"Gross margin $", est:estM, act:actM, fmt:"$", good:"high", bold:true},
+      {label:"Gross margin %", est:(estM !== null && estRev) ? estM / estRev * 100 : null, act:(actM !== null && rev) ? actM / rev * 100 : null, fmt:"%", good:"high", bold:true}
+    ];
+  }
+  function closeoutTableHtml(c){
+    function fmt(x, k){ if(x === null || x === undefined || isNaN(x)) return "—"; return k === "$" ? (x < 0 ? "−" + money(-x) : money(x)) : k === "hrs" ? String(Math.round(x * 10) / 10) + " hrs" : (Math.round(x * 10) / 10) + "%"; }
+    return closeoutRows(c).map(function(r){
+      var has = r.est !== null && r.act !== null, d = has ? r.act - r.est : null, cls = "", pct = "";
+      if(has){
+        if(Math.abs(d) < 0.005) cls = ""; else cls = ((d > 0) === (r.good === "high")) ? "var-good" : "var-bad";
+        pct = (r.fmt === "%") ? "" : (r.est ? (d >= 0 ? "+" : "−") + (Math.round(Math.abs(d / r.est) * 1000) / 10) + "%" : "—");
+      }
+      var dTxt = !has ? "—" : (d >= 0 ? "+" : "−") + (r.fmt === "$" ? money(Math.abs(d)) : r.fmt === "hrs" ? String(Math.round(Math.abs(d) * 10) / 10) + " hrs" : String(Math.round(Math.abs(d) * 10) / 10) + " pts");
+      return '<tr' + (r.bold ? ' style="font-weight:700;"' : '') + '><td>' + esc(r.label) + '</td><td class="num">' + fmt(r.est, r.fmt) + '</td><td class="num">' + fmt(r.act, r.fmt) + '</td><td class="num ' + cls + '">' + dTxt + '</td><td class="num ' + cls + '">' + pct + '</td></tr>';
+    }).join("");
+  }
+  function actualsBlockHtml(c){
+    var a = (c.projectComplete && c.projectComplete.actuals) || {};
+    function v(x){ return (x === undefined || x === null) ? "" : String(x); }
+    var f = closeoutEstimateFigures(c);
+    return '<p class="section-title">Actuals vs estimate</p>' +
+      '<div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Enter the final totals. Estimate side is the latest estimate (labor hours and labor cost count field labor only — PM, travel and misc lines are counted with material). Revenue is the contract plus change orders.</div>' +
+      '<div class="row2"><div class="field"><label>Actual labor hours</label><input type="number" step="any" min="0" data-actual="laborHours" value="' + esc(v(a.laborHours)) + '"></div>' +
+        '<div class="field"><label>Actual labor cost $</label><input type="number" step="any" min="0" data-actual="laborCost" value="' + esc(v(a.laborCost)) + '"></div></div>' +
+      '<div class="field"><label>Actual material cost $ <span style="font-weight:400;">(travel, rentals, subs, etc. count here)</span></label><input type="number" step="any" min="0" data-actual="materialCost" value="' + esc(v(a.materialCost)) + '"></div>' +
+      '<table class="actuals-tbl" style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:14px;"><thead><tr style="text-align:left;color:var(--ink-soft);font-size:11px;"><th></th><th class="num">Estimate</th><th class="num">Actual</th><th class="num">Variance</th><th class="num">%</th></tr></thead><tbody id="actualsBody">' + closeoutTableHtml(c) + '</tbody></table>' +
+      (f.has ? '' : '<div class="note-empty" style="margin-bottom:10px;">This estimate has no line items, so cost comparisons show — until estimate lines exist.</div>');
+  }
   function closeoutPanel(c){
     var pcm = c.projectComplete;
     return '' +
@@ -4575,6 +4807,7 @@
         '<label class="checkline"><input type="checkbox" data-path="projectComplete.asBuilts" ' + (pcm.asBuilts?"checked":"") + '> As-builts</label>' +
       '</div>' +
 
+      actualsBlockHtml(c) +
       '<p class="section-title">Final invoiced</p>' +
       '<div class="checks" style="margin-bottom:14px;">' +
         '<label class="checkline"><input type="checkbox" data-path="finalInvoiced.finalBilled" ' + (c.finalInvoiced.finalBilled?"checked":"") + '> Final billed</label>' +
@@ -4602,6 +4835,15 @@
   }
 
   function wireDynamicSections(host, c){
+    host.querySelectorAll("[data-actual]").forEach(function(inp){
+      inp.addEventListener("input", function(){
+        if(!c.projectComplete) c.projectComplete = {};
+        if(!c.projectComplete.actuals || typeof c.projectComplete.actuals !== "object") c.projectComplete.actuals = {};
+        c.projectComplete.actuals[inp.dataset.actual] = inp.value === "" ? "" : (parseFloat(inp.value) || 0);
+        var body = host.querySelector("#actualsBody"); if(body) body.innerHTML = closeoutTableHtml(c);
+        saveCards();
+      });
+    });
     // Project number override — rare, deliberate action: confirm, then type the new number.
     var overrideBtn = host.querySelector("#overrideProjectNumberBtn");
     if(overrideBtn){
@@ -4891,6 +5133,34 @@
     if(togScope){
       togScope.addEventListener("click", function(){ scopeOpen = !scopeOpen; renderDetail(); });
     }
+    var hrsIn = host.querySelector("#woHrsInput");
+    if(hrsIn) hrsIn.addEventListener("change", function(){
+      var pc = c.projectCreated, est = woLaborHoursEst(c), v = hrsIn.value.trim();
+      if(v === "" || isNaN(Number(v)) || Number(v) < 0 || (est && Number(v) === est.allotted && !(pc.laborHoursPm !== undefined && pc.laborHoursPm !== ""))){ renderDetail(); return; }
+      pc.laborHoursPm = Math.round(Number(v) * 10) / 10; pc.laborHoursBy = getUser() || "";
+      saveCards(); toast("Labor hours set — the work order will use " + pc.laborHoursPm + " hrs"); renderDetail();
+    });
+    var hrsRst = host.querySelector("#woHrsReset");
+    if(hrsRst) hrsRst.addEventListener("click", function(){ var pc = c.projectCreated; pc.laborHoursPm = ""; pc.laborHoursBy = ""; saveCards(); toast("Back to the estimate-based hours"); renderDetail(); });
+    host.querySelectorAll("[data-bom]").forEach(function(inp){
+      inp.addEventListener("change", function(){
+        var b = c.projectCreated.bom[Number(inp.dataset.i)]; if(!b) return;
+        var k = inp.dataset.bom; b[k] = k === "qty" ? (parseFloat(inp.value) || 0) : inp.value;
+        c.projectCreated.bomEdited = true; saveCards();
+      });
+    });
+    host.querySelectorAll("[data-bom-del]").forEach(function(btn){
+      btn.addEventListener("click", function(){ c.projectCreated.bom.splice(Number(btn.dataset.bomDel), 1); c.projectCreated.bomEdited = true; saveCards(); renderDetail(); });
+    });
+    var bomAdd = host.querySelector("#bomAddBtn");
+    if(bomAdd) bomAdd.addEventListener("click", function(){ c.projectCreated.bom.push({id:uid(), item:"", qty:1, unit:"ea"}); c.projectCreated.bomEdited = true; saveCards(); renderDetail(); });
+    var bomPull = host.querySelector("#bomPullBtn");
+    if(bomPull) bomPull.addEventListener("click", function(){
+      var pc = c.projectCreated, fresh = bomFromEstimate(c);
+      if(!fresh.length){ toast("The estimate has no material lines to pull"); return; }
+      if(pc.bom.length && pc.bomEdited && !confirm("Pull the BOM from the estimate again? This replaces your edits (" + pc.bom.length + " items now, " + fresh.length + " from the estimate).")) return;
+      pc.bom = fresh; pc.bomEdited = false; pc.bomPulledAt = new Date().toISOString(); saveCards(); toast("BOM pulled from the estimate — " + fresh.length + " items"); renderDetail();
+    });
     var togHo = host.querySelector("#toggleHandoffBtn");
     if(togHo){
       togHo.addEventListener("click", function(){ handoffOpen = !handoffOpen; renderDetail(); });
@@ -5505,6 +5775,8 @@
           setTxt(host, '[data-ext="' + it.id + '"]', money(n.ext));
           setTxt(host, '[data-price="' + it.id + '"]', money(n.price));
           setTxt(host, '[data-ltax="' + it.id + '"]', n.tax ? money(n.tax) : "—");
+          var neb = host.querySelector('tr[data-iid="' + it.id + '"] .est-ne');
+          if(neb){ neb.hidden = !catNeFor(it); neb.title = catNeTitle(it); }
         });
       });
     });
@@ -5530,7 +5802,9 @@
       '<td class="num" style="width:104px;" data-ext="' + it.id + '">' + money(n.ext) + '</td>' +
       '<td class="num" style="width:104px;" data-price="' + it.id + '">' + money(n.price) + '</td>' +
       '<td class="num" style="width:84px;color:var(--ink-soft);" data-ltax="' + it.id + '">' + (n.tax ? money(n.tax) : '—') + '</td>' +
-      '<td style="width:62px;white-space:nowrap;"><button class="est-mv" data-act="tocat" title="Save this line to the Catalog">📦</button><button class="miniremove" data-act="delitem" title="Remove line">✕</button></td></tr>';
+      '<td style="width:132px;white-space:nowrap;"><button class="est-mv est-ne" data-act="nemenu" title="' + esc(catNeTitle(it)) + '"' + (catNeFor(it) ? '' : ' hidden') + '>≠</button>' +
+        '<button class="est-mv" data-act="catedit" title="Edit this item in the Catalog">✏️</button><button class="est-mv" data-act="tocat" title="Add this line to the Catalog">＋</button><button class="est-mv" data-act="catupd" title="Update the Catalog item from this line (everything except quantity)">↻</button>' +
+        '<button class="miniremove" data-act="delitem" title="Remove line">✕</button></td></tr>';
   }
   function subHtml(u, e){
     return '<div class="est-sub" data-uid="' + u.id + '">' +
@@ -5679,6 +5953,9 @@
       }
       if(act === "doimport"){ estDoImport(host); return; }
       if(act === "tocat"){ estLineToCatalog(r.item); return; }
+      if(act === "catedit"){ estLineEditCatalog(r.item); return; }
+      if(act === "catupd"){ estLineUpdateCatalog(r.item); return; }
+      if(act === "nemenu"){ estNeMenu(ev.target.closest("[data-act]"), r.item); return; }
       if(act === "addpkg"){ if(r.sec) estPickPackage(r.sec); return; }
       var changed = true;
       if(act === "addsec") e.sections.push({id:uid(), title:"Section " + (e.sections.length + 1), subsections:[{id:uid(), title:"Subsection 1", items:[]}]});
@@ -6041,26 +6318,91 @@
     });
   }
   // --- estimate integration
+  // A line is linked to a Catalog item by catId (set when picked or saved); older lines fall back to a matching description.
+  function catForLine(it){
+    if(!it) return null;
+    if(it.catId){ var byId = catalog.find(function(c){ return c.id === it.catId; }); if(byId) return byId; }
+    var d = String(it.description || "").trim().toLowerCase();
+    return d ? (catalog.find(function(c){ return String(c.description || "").trim().toLowerCase() === d; }) || null) : null;
+  }
+  function catNeFor(it){
+    var cat = catForLine(it); if(!cat) return null;
+    var costDiff = Math.abs((Number(it.unitCost) || 0) - (Number(cat.unitCost) || 0)) > 0.005;
+    var unitDiff = it.type !== "labor" && String(it.unit || "ea").trim().toLowerCase() !== String(cat.unit || "ea").trim().toLowerCase();
+    return (costDiff || unitDiff) ? cat : null;
+  }
+  function catNeTitle(it){
+    var cat = catNeFor(it); if(!cat) return "";
+    return "Doesn't match the Catalog: line " + money(it.unitCost) + "/" + (it.unit || "ea") + " vs Catalog " + money(cat.unitCost) + "/" + (cat.unit || "ea") + ". Click to choose.";
+  }
+  function catPushLine(it, cat){
+    cat.description = (it.description || "").trim() || cat.description;
+    cat.type = it.type === "labor" ? "labor" : "material";
+    cat.unit = it.unit || (cat.type === "labor" ? "hr" : "ea");
+    cat.unitCost = Number(it.unitCost) || 0;
+    cat.taxable = cat.type === "labor" ? true : it.taxable !== false;
+    cat.priceDate = formatDateISO(new Date()); cat.priceSource = "Estimate " + (estCtx ? estCtx.cardId : "");
+    it.catId = cat.id;
+    return saveCatItemsRemote([cat]).then(function(r){ toast(r && r.error ? "Couldn't save — " + r.error.message : "Catalog updated from this line"); });
+  }
+  function estLineUpdateCatalog(it){
+    var cat = catForLine(it);
+    if(!cat){ toast("This line isn't in the Catalog yet — use ＋ to add it"); return; }
+    var ch = [];
+    if((Number(it.unitCost) || 0) !== (Number(cat.unitCost) || 0)) ch.push("cost " + money(cat.unitCost) + " → " + money(it.unitCost));
+    if(it.type !== "labor" && String(it.unit || "ea") !== String(cat.unit || "ea")) ch.push("unit " + (cat.unit || "ea") + " → " + (it.unit || "ea"));
+    if(String(it.description || "").trim() !== String(cat.description || "").trim()) ch.push("description");
+    if((it.type === "labor" ? "labor" : "material") !== cat.type) ch.push("type");
+    if(it.type !== "labor" && (it.taxable !== false) !== (cat.taxable !== false)) ch.push("taxable");
+    if(!confirm("Update the Catalog item “" + cat.description + "” from this line?" + (ch.length ? "\n\nChanges: " + ch.join(", ") : "\n\nNothing differs — only the price date will be stamped.") + "\n\n(Quantity is never copied.)")) return;
+    catPushLine(it, cat).then(function(){ estSaveSoon(); renderEstimate(); });
+  }
+  function estLineEditCatalog(it){
+    var cat = catForLine(it);
+    if(!cat){ toast("This line isn't in the Catalog yet — use ＋ to add it"); return; }
+    it.catId = cat.id;
+    closeEstimate(); closeOverlay("detailOverlay");
+    showCatalog(); catDraft = cat; renderCatalog();
+    var cv = document.getElementById("catalogView"); if(cv) cv.scrollTop = 0; window.scrollTo(0, 0);
+  }
+  function estNeMenu(btn, it){
+    var cat = catNeFor(it); if(!cat) return;
+    var old = document.querySelector(".est-ne-pop"); if(old) old.remove();
+    var pop = document.createElement("div"); pop.className = "est-ne-pop";
+    pop.innerHTML = '<div><b>Line:</b> ' + money(it.unitCost) + '/' + esc(it.unit || "ea") + '<br><b>Catalog:</b> ' + money(cat.unitCost) + '/' + esc(cat.unit || "ea") + '</div>' +
+      '<button type="button" class="btn small primary" data-ne="cat">Update the Catalog to this line</button>' +
+      '<button type="button" class="btn small" data-ne="line">Reset the line to the Catalog price</button>' +
+      '<button type="button" class="btn small" data-ne="x">Leave it</button>';
+    document.body.appendChild(pop);
+    var r = btn.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - 310, r.left - 200)) + "px"; pop.style.top = Math.min(window.innerHeight - 160, r.bottom + 4) + "px";
+    function done(){ pop.remove(); document.removeEventListener("mousedown", away, true); }
+    function away(e){ if(!pop.contains(e.target)) done(); }
+    setTimeout(function(){ document.addEventListener("mousedown", away, true); }, 0);
+    pop.addEventListener("click", function(e){
+      var b = e.target.closest("[data-ne]"); if(!b) return;
+      var k = b.dataset.ne; done();
+      if(k === "cat"){ catPushLine(it, cat).then(function(){ estSaveSoon(); renderEstimate(); }); }
+      else if(k === "line"){
+        it.unitCost = Number(cat.unitCost) || 0; if(it.type !== "labor") it.unit = cat.unit || "ea"; it.catId = cat.id;
+        estSaveSoon(); renderEstimate(); toast("Line reset to the Catalog price");
+      }
+    });
+  }
   function estLineToCatalog(it){
     if(!it || !(it.description || "").trim()){ toast("Add a description to the line first"); return; }
-    var d = it.description.trim().toLowerCase();
-    var ex = catalog.find(function(c){ return (c.description || "").trim().toLowerCase() === d; });
     var cid = estCtx ? estCtx.cardId : "";
-    if(ex){
-      if(!confirm("“" + ex.description + "” is already in the Catalog at " + money(ex.unitCost) + ". Update it to this line's cost of " + money(it.unitCost) + "?")) return;
-      ex.unitCost = it.unitCost; ex.unit = it.unit || ex.unit; ex.type = it.type; if(it.type !== "labor") ex.taxable = it.taxable !== false;
-      ex.priceDate = formatDateISO(new Date()); ex.priceSource = "Estimate " + cid;
-      saveCatItemsRemote([ex]).then(function(r){ toast(r && r.error ? "Couldn't save — " + r.error.message : "Catalog price updated"); });
-      return;
-    }
+    var dsc = String(it.description || "").trim().toLowerCase();
+    var ex = catalog.find(function(c){ return String(c.description || "").trim().toLowerCase() === dsc; });
+    if(ex){ it.catId = ex.id; toast("Already in the Catalog — use ↻ to update it, or ✏️ to edit it"); return; }
     var pn = prompt("Manufacturer part number for the Catalog (optional):", "");
     if(pn === null) return;
     var n = blankCatItem();
     n.description = it.description.trim(); n.type = it.type; n.unit = it.unit || (it.type === "labor" ? "hr" : "ea"); n.unitCost = it.unitCost || 0;
     n.taxable = it.type === "labor" ? true : it.taxable !== false; n.partNumber = pn.trim();
     n.priceDate = formatDateISO(new Date()); n.priceSource = "Estimate " + cid;
-    catalog.push(n);
-    saveCatItemsRemote([n]).then(function(r){ toast(r && r.error ? "Couldn't save — " + r.error.message : "Saved to the Catalog — add brand, supplier and more there"); });
+    catalog.push(n); it.catId = n.id; estSaveSoon();
+    saveCatItemsRemote([n]).then(function(r){ toast(r && r.error ? "Couldn't save — " + r.error.message : "Added to the Catalog — use ✏️ to add brand, supplier and more"); renderEstimate(); });
   }
   (function catSuggest(){
     var pop = null, inp = null, items = [], sel = 0;
@@ -6071,7 +6413,7 @@
       // Let the box finish its own pending edit first (the typed search text), so it can't overwrite the catalog fill afterward.
       try { el.blur(); } catch(e){}
       it.description = cat.description; it.type = cat.type === "labor" ? "labor" : "material"; it.unit = it.type === "labor" ? "hr" : (cat.unit || "ea");
-      it.unitCost = Number(cat.unitCost) || 0; if(it.type !== "labor") it.taxable = cat.taxable !== false;
+      it.unitCost = Number(cat.unitCost) || 0; if(it.type !== "labor") it.taxable = cat.taxable !== false; it.catId = cat.id;
       estSaveSoon(); estFocusId = it.id; renderEstimate(); toast("Filled from the Catalog");
     }
     function draw(){
