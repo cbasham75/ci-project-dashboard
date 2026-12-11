@@ -440,6 +440,16 @@
   .est-sec-after{box-shadow:0 3px 0 0 var(--navy,#1F4E5F);}
   .est-sec-dragging{opacity:.45;}
   .est-sec-grip{margin-right:4px;}
+  .est-jobtabs{display:flex;gap:6px;flex-wrap:wrap;padding:8px 14px 0;}
+  .est-jtab{border:1px solid var(--border,#ccc);background:#fff;border-radius:8px 8px 0 0;padding:6px 12px;font-size:12.5px;font-weight:700;cursor:pointer;text-align:left;}
+  .est-jtab small{display:block;font-weight:400;font-size:10.5px;color:var(--ink-soft);font-family:'IBM Plex Mono',monospace;}
+  .est-jtab.on{background:var(--navy,#1F4E5F);color:#fff;border-color:var(--navy,#1F4E5F);}
+  .est-jtab.on small{color:#cfe3ea;}
+  .est-jtab.add{border-style:dashed;color:var(--navy,#1F4E5F);align-self:flex-end;}
+  .est-div{width:58px;margin-left:6px;}
+  .est-roll{background:#f3f7f9;}
+  .co-sub-row td{background:#f3f7f9;font-weight:700;}
+  .co-tot-row td{background:#e6eef2;font-weight:800;border-top:2px solid var(--navy,#1F4E5F);}
   .est-ne{color:#b7791f;font-weight:800;font-size:13px;}
   .est-ne[hidden]{display:inline-block;visibility:hidden;}
   .est-ne-pop{position:fixed;z-index:200;background:#fff;border:1px solid var(--border,#ccc);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);padding:10px;display:flex;flex-direction:column;gap:6px;max-width:300px;font-size:12px;}
@@ -948,7 +958,10 @@
     UPDATE_CHECK_MS: 300000,          // look every 5 minutes (and when the tab comes back into view)
     UPDATE_COUNTDOWN_S: 60,           // required updates: seconds before the page reloads
     UPDATE_LATER_MS: 1800000,         // optional updates: how long "Later" hides the bar
-    APP_UPDATE_REQUIRED: false,       // set to the word true in a big release to make signed-in users reload after the countdown (the OLD page reads this from the NEW file)
+    APP_UPDATE_REQUIRED: true,       // set to the word true in a big release to make signed-in users reload after the countdown (the OLD page reads this from the NEW file)
+    DIVISIONS: [["SC","Structured Cabling"],["AV","Audio Video"],["SEC","Security"],["SM","Sound Masking"]],
+    DIVISION_FLAG_MAP: {scs:"SC", av:"AV", security:"SEC"},
+    SUB_DEFAULTS: {materialMarkup:10},
     EST_CLIP_KEY: "ci_estimate_clipboard",
     HOTNESS_MAX: 4,
     HOTNESS_LABELS: ["", "Mild", "Warm", "Hot", "Very hot"],
@@ -981,7 +994,7 @@
     DEFAULT_ROLES: [{key:"billing",label:"Billing",people:["Hollie Treese"]},{key:"sales",label:"Sales",people:["Tyler Murray"]},{key:"estimates",label:"Estimates",people:["Chris Basham"]},{key:"ops",label:"Ops/Projects",people:["Hali McNair","Kerry Peace"]}],
     DEFAULT_ALERT_ROUTES: {estimateCompleteFallback:"sales"},
     // Shown small in the header so you can tell which version loaded. Bump with every delivery: whole number = big change, decimal = small change.
-    APP_VERSION: "7.4",
+    APP_VERSION: "8.0",
     CALENDAR_DEFAULT_MODE: "rolling",   // "rolling" (weeks) or "month"
     CAL_WEEKS_BEFORE: 1,                // rolling view: weeks shown before the current week
     CAL_WEEKS_AFTER: 3,                 // rolling view: weeks shown after the current week
@@ -3006,6 +3019,9 @@
       if(normCoName(c.projectCustomer) === k) add("Customer");
       (c.directCustomers || []).forEach(function(d){ if(d && normCoName(d.name) === k) add("Customer / GC"); });
       if(normCoName(pc.winningContractor) === k || (pc.companyId && pc.companyId === co.id)) add("Winning contractor");
+      var jpp = pc.jobParties || {};
+      Object.keys(jpp).forEach(function(jk){ if(jpp[jk] && normCoName(jpp[jk].company) === k) add("Pays us" + (jpp[jk].role ? " (" + jpp[jk].role + ")" : "")); });
+      (pc.onsiteCompanies || []).forEach(function(o){ if(o && normCoName(o.company) === k) add("On site"); });
       (c.submittedTo || []).forEach(function(b){ if(b && normCoName(b.name) === k) add("Bid submitted to"); });
       (c.subcontractors || []).forEach(function(b){ if(b && normCoName(b.name || b.company) === k) add("Subcontractor"); });
       if(!roles.length) return;
@@ -4433,6 +4449,28 @@
     }).join("");
   }
 
+  // Who pays us — one contracting party per Job (Library company + role), plus companies that are on site for contact only.
+  var PAYER_ROLES = ["End user", "GC", "Client liaison"];
+  function roleSelectHtml(path, sel, withBlank){
+    return '<select data-path="' + path + '">' + (withBlank ? '<option value="">— role —</option>' : '') + PAYER_ROLES.map(function(r){ return '<option' + (r === sel ? " selected" : "") + '>' + esc(r) + '</option>'; }).join("") + '</select>';
+  }
+  function jobPartiesHtml(c){
+    var jobs = jobList(c), pc = c.projectCreated, jp = pc.jobParties || {}, h = '';
+    if(jobs.length > 1){
+      h += '<p class="section-title" style="margin-top:14px;">Jobs &amp; who pays us</p><div style="font-size:12px;color:var(--ink-soft);margin-bottom:6px;">Each job can have a different contracting party. Blank = the winning contractor above.</div>';
+      jobs.forEach(function(j){
+        var p = jp[j.key] || {}, base = "projectCreated.jobParties." + j.key;
+        h += '<div class="row2" style="align-items:end;"><div class="field"><label>' + esc(j.ref) + ' <span style="font-weight:400;">' + (j.kind === "sub" ? "sub" + (j.name ? " · " + esc(j.name) : "") : "self-performed") + '</span></label>' + companySelectHtml(base + ".company", p.company || "") + '</div>' +
+          '<div class="field"><label>Role</label>' + roleSelectHtml(base + ".role", p.role || "", true) + '</div></div>';
+      });
+    }
+    var on = pc.onsiteCompanies || [];
+    h += '<p class="section-title" style="margin-top:14px;">Other companies on site <span style="font-weight:400;font-size:11px;">(contacts only — not paying us)</span></p>';
+    h += on.map(function(o, i){ return '<div class="inline-row" style="margin-bottom:4px;"><span style="flex:1;font-size:13px;"><strong>' + esc(o.company) + '</strong>' + (o.role ? ' · ' + esc(o.role) : '') + '</span><button type="button" class="btn small" data-onsite-del="' + i + '">✕</button></div>'; }).join("");
+    h += '<div class="row2" style="align-items:end;"><div class="field">' + companySelectHtml('', '').replace('data-path=""', 'id="onsiteCo"') + '</div><div class="field"><select id="onsiteRole"><option value="">GC / other</option>' + PAYER_ROLES.map(function(r){ return '<option>' + esc(r) + '</option>'; }).join("") + '</select></div></div>' +
+      '<button type="button" class="add-row-btn" id="addOnsiteBtn">＋ Add on-site company</button>';
+    return h;
+  }
   function projectPanel(c){
     var pc = c.projectCreated;
     return '' +
@@ -4441,7 +4479,7 @@
         '<div class="field"><label>Contract amount</label><input type="text" class="money-input" data-path="contractAmount" value="' + money(c.contractAmount||0) + '"></div>' +
       '</div>' +
       '<div class="field" style="margin-top:-6px;"><button type="button" class="add-row-btn" id="quickCoWinBtn" title="Add a new company to the Library and select it here">＋ New company in Library</button></div>' +
-      winningCompanyBlockHtml(c) +
+      winningCompanyBlockHtml(c) + jobPartiesHtml(c) +
       '<div class="field"><label>Project manager</label><select data-path="projectCreated.pmName">' + teamMemberOptionsHtml(pc.pmName) + '</select></div>' +
 
       '<div class="field"><label>Contacts</label>' +
@@ -4761,55 +4799,71 @@
     }).join("");
   }
 
-  // ---- Closeout: actual totals vs the latest estimate
-  function closeoutEstimateFigures(c){
-    var vers = c.estimateVersions || [], v = vers[vers.length - 1], est = v && v.estimate;
-    var re = new RegExp("\\b(" + CONFIG.WO_EXCLUDE_WORDS + ")\\b", "i");
-    var out = {has:false, laborCost:0, matCost:0, otherLabor:0, hours:0};
-    if(est && Array.isArray(est.sections)){
-      est.sections.forEach(function(sec){
-        if(sec.off === true) return;
-        var secEx = CONFIG.WO_EXCLUDE_SECTIONS.indexOf(String(sec.title || "").trim().toLowerCase()) !== -1;
-        (sec.subsections || []).forEach(function(sub){
-          (sub.items || []).forEach(function(it){
-            out.has = true;
-            var ext = (Number(it.qty) || 0) * (Number(it.unitCost) || 0);
-            if(it.type !== "labor"){ out.matCost += ext; return; }
-            if(secEx || re.test(it.description || "") || re.test(sub.title || "")) out.otherLabor += ext; else out.laborCost += ext;
-          });
-        });
-      });
-    }
-    var h = woLaborHoursEst(c); out.hours = h ? h.counted : 0;
-    return out;
+  // ---- Closeout: actuals vs the latest estimate, per Job, with a Project roll-up
+  var closeoutJobSel = "project";
+  function coActualsFor(c, jobs, job){
+    var pcm = c.projectComplete || {}, by = pcm.actualsByJob || {};
+    if(by[job.key]) return by[job.key];
+    var firstSelf = jobs.find(function(j){ return j.kind === "self"; });
+    return (firstSelf && firstSelf.key === job.key && pcm.actuals) ? pcm.actuals : {};   // older cards: the single set of actuals belongs to the first self-performed job
   }
-  function closeoutRows(c){
-    var f = closeoutEstimateFigures(c), a = (c.projectComplete && c.projectComplete.actuals) || {};
-    function num(x){ return (x === undefined || x === null || x === "" || isNaN(Number(x))) ? null : Number(x); }
-    var ah = num(a.laborHours), al = num(a.laborCost), am = num(a.materialCost);
-    var estLab = f.has ? f.laborCost : null, estMat = f.has ? f.matCost + f.otherLabor : null;
-    var estCost = f.has ? estLab + estMat : null, actCost = (al === null && am === null) ? null : (al || 0) + (am || 0);
-    // Costs are pre-tax; tax is added only to the sales price, so margin uses revenue BEFORE tax.
-    var vers = c.estimateVersions || [], lv = vers[vers.length - 1] || {};
-    var estTax = Number(lv.tax) || 0, estTotal = estimateTotal(c), rev = totalValue(c);
-    var taxTyped = num(a.taxBilled);
-    var actTax = taxTyped !== null ? taxTyped : (estTotal ? Math.round(estTax * (rev / estTotal) * 100) / 100 : 0);
-    var estRevPre = estTotal - estTax, revPre = rev - actTax;
-    var estM = estCost === null ? null : estRevPre - estCost, actM = actCost === null ? null : revPre - actCost;
+  function coNum(x){ return (x === undefined || x === null || x === "" || isNaN(Number(x))) ? null : Number(x); }
+  function coJobFigures(c, jobs){
+    var re = new RegExp("\\b(" + CONFIG.WO_EXCLUDE_WORDS + ")\\b", "i"), totAll = 0, noLines = true;
+    jobs.forEach(function(j){ totAll += j.price + j.t.tax; if(estFlat(j.sections).length) noLines = false; });
+    var rev = totalValue(c), ratio = totAll ? rev / totAll : 0, firstSelf = jobs.find(function(j){ return j.kind === "self"; });
+    return jobs.map(function(j){
+      var est = {hours:0, labor:0, mat:0}, items = [];
+      j.sections.forEach(function(sec){
+        var secEx = j.kind === "self" && CONFIG.WO_EXCLUDE_SECTIONS.indexOf(String(sec.title || "").trim().toLowerCase()) !== -1;
+        (sec.subsections || []).forEach(function(sub){ (sub.items || []).forEach(function(it){
+          items.push(it);
+          var ext = (Number(it.qty) || 0) * (Number(it.unitCost) || 0);
+          if(it.type !== "labor"){ est.mat += ext; return; }
+          if(j.kind === "self" && (secEx || re.test(it.description || "") || re.test(sub.title || ""))){ est.mat += ext; return; }
+          est.labor += ext; est.hours += Number(it.qty) || 0;
+        }); });
+      });
+      if(noLines && firstSelf && firstSelf.key === j.key){ var hh = woLaborHoursEst(c); est.hours = hh ? hh.counted : 0; }
+      var has = items.length > 0, a = coActualsFor(c, jobs, j);
+      var ah = coNum(a.laborHours), al = coNum(a.laborCost), am = coNum(a.materialCost), at = coNum(a.taxBilled), ar = coNum(a.revenue);
+      var gross = (j.price + j.t.tax) * ratio, taxAlloc = j.t.tax * ratio, taxAct = at !== null ? at : taxAlloc;
+      var revPre = ar !== null ? ar : gross - taxAct, actCost = (al === null && am === null) ? null : (al || 0) + (am || 0);
+      return {job:j,
+        est:{hours:est.hours, labor:has ? est.labor : null, mat:has ? est.mat : null, cost:has ? est.labor + est.mat : null, tax:j.t.tax, rev:j.price},
+        act:{hours:ah, labor:al, mat:am, cost:actCost, tax:taxAct, rev:revPre}};
+    });
+  }
+  function coSum(figs){
+    function sum(list, f, g){ var any = false, t = 0; list.forEach(function(x){ var v = g(x); if(v !== null && v !== undefined){ any = true; t += v; } }); return any ? t : null; }
+    var o = {est:{}, act:{}};
+    o.est.hours = sum(figs, 0, function(x){ return x.est.hours || null; }); o.est.labor = sum(figs, 0, function(x){ return x.est.labor; });
+    o.est.mat = sum(figs, 0, function(x){ return x.est.mat; }); o.est.cost = sum(figs, 0, function(x){ return x.est.cost; });
+    o.est.tax = sum(figs, 0, function(x){ return x.est.tax; }); o.est.rev = sum(figs, 0, function(x){ return x.est.rev; });
+    ["hours","labor","mat","cost"].forEach(function(k){ o.act[k] = sum(figs, 0, function(x){ return x.act[k]; }); });
+    o.act.tax = sum(figs, 0, function(x){ return x.act.tax; }); o.act.rev = sum(figs, 0, function(x){ return x.act.rev; });
+    o.est.margin = o.est.cost === null ? null : (o.est.rev || 0) - o.est.cost; o.act.margin = o.act.cost === null ? null : (o.act.rev || 0) - o.act.cost;
+    o.est.pct = (o.est.margin !== null && o.est.rev) ? o.est.margin / o.est.rev * 100 : null; o.act.pct = (o.act.margin !== null && o.act.rev) ? o.act.margin / o.act.rev * 100 : null;
+    return o;
+  }
+  function closeoutRows(c, key){
+    var jobs = jobList(c), figs = coJobFigures(c, jobs);
+    if(key && key !== "project") figs = figs.filter(function(f){ return f.job.key === key; });
+    var X = coSum(figs);
     return [
-      {label:"Labor hours", est:f.hours || null, act:ah, fmt:"hrs", good:"low"},
-      {label:"Labor cost", est:estLab, act:al, fmt:"$", good:"low"},
-      {label:"Material cost (incl. travel, rentals, subs)", est:estMat, act:am, fmt:"$", good:"low"},
-      {label:"Total cost", est:estCost, act:actCost, fmt:"$", good:"low", bold:true},
-      {label:"Sales tax billed", est:estTax || null, act:actTax || null, fmt:"$", good:"none"},
-      {label:"Revenue before tax (contract + change orders)", est:estRevPre || null, act:revPre || null, fmt:"$", good:"high"},
-      {label:"Gross margin $", est:estM, act:actM, fmt:"$", good:"high", bold:true},
-      {label:"Gross margin %", est:(estM !== null && estRevPre) ? estM / estRevPre * 100 : null, act:(actM !== null && revPre) ? actM / revPre * 100 : null, fmt:"%", good:"high", bold:true}
+      {label:"Labor hours", est:X.est.hours, act:X.act.hours, fmt:"hrs", good:"low"},
+      {label:"Labor cost", est:X.est.labor, act:X.act.labor, fmt:"$", good:"low"},
+      {label:"Material cost (incl. travel, rentals, subs)", est:X.est.mat, act:X.act.mat, fmt:"$", good:"low"},
+      {label:"Total cost", est:X.est.cost, act:X.act.cost, fmt:"$", good:"low", bold:true},
+      {label:"Sales tax billed", est:X.est.tax || null, act:X.act.tax || null, fmt:"$", good:"none"},
+      {label:"Revenue before tax (contract + change orders)", est:X.est.rev || null, act:X.act.rev || null, fmt:"$", good:"high"},
+      {label:"Gross margin $", est:X.est.margin, act:X.act.margin, fmt:"$", good:"high", bold:true},
+      {label:"Gross margin %", est:X.est.pct, act:X.act.pct, fmt:"%", good:"high", bold:true}
     ];
   }
-  function closeoutTableHtml(c){
+  function closeoutTableHtml(c, key){
     function fmt(x, k){ if(x === null || x === undefined || isNaN(x)) return "—"; return k === "$" ? (x < 0 ? "−" + money(-x) : money(x)) : k === "hrs" ? String(Math.round(x * 10) / 10) + " hrs" : (Math.round(x * 10) / 10) + "%"; }
-    return closeoutRows(c).map(function(r){
+    return closeoutRows(c, key).map(function(r){
       var has = r.est !== null && r.act !== null, d = has ? r.act - r.est : null, cls = "", pct = "";
       if(has){
         if(Math.abs(d) < 0.005 || r.good === "none") cls = ""; else cls = ((d > 0) === (r.good === "high")) ? "var-good" : "var-bad";
@@ -4819,18 +4873,45 @@
       return '<tr' + (r.bold ? ' style="font-weight:700;"' : '') + '><td>' + esc(r.label) + '</td><td class="num">' + fmt(r.est, r.fmt) + '</td><td class="num">' + fmt(r.act, r.fmt) + '</td><td class="num ' + cls + '">' + dTxt + '</td><td class="num ' + cls + '">' + pct + '</td></tr>';
     }).join("");
   }
+  // Project tab: every job on one table, with Self-performed / Sub / Total margin so a thin-margin sub never hides the self-performed number.
+  function closeoutProjectHtml(c){
+    var jobs = jobList(c), figs = coJobFigures(c, jobs);
+    function pc(x){ return (x === null || x === undefined) ? "—" : (Math.round(x * 10) / 10) + "%"; }
+    function m(x){ return (x === null || x === undefined) ? "—" : (x < 0 ? "−" + money(-x) : money(x)); }
+    function row(label, X, cls, sub){
+      var dv = (X.est.pct !== null && X.act.pct !== null) ? X.act.pct - X.est.pct : null;
+      return '<tr class="' + (cls || "") + '"><td>' + label + (sub ? '<div style="font-size:10.5px;color:var(--ink-soft);font-weight:400;">' + esc(sub) + '</div>' : '') + '</td><td class="num">' + m(X.est.rev) + '</td><td class="num">' + m(X.est.cost) + '</td><td class="num">' + pc(X.est.pct) + '</td>' +
+        '<td class="num">' + m(X.act.rev) + '</td><td class="num">' + m(X.act.cost) + '</td><td class="num">' + pc(X.act.pct) + '</td>' +
+        '<td class="num ' + (dv === null || Math.abs(dv) < 0.05 ? "" : (dv > 0 ? "var-good" : "var-bad")) + '">' + (dv === null ? "—" : (dv >= 0 ? "+" : "−") + Math.abs(Math.round(dv * 10) / 10) + " pts") + '</td></tr>';
+    }
+    var body = figs.map(function(f){ return row('<a href="#" data-cojob="' + esc(f.job.key) + '">' + esc(f.job.ref) + '</a> <span style="font-weight:400;color:var(--ink-soft);font-size:11px;">' + (f.job.kind === "sub" ? "sub" + (f.job.name ? " · " + esc(f.job.name) : "") : "self-performed") + '</span>', coSum([f]), "", null); }).join("");
+    var selfF = figs.filter(function(f){ return f.job.kind === "self"; }), subF = figs.filter(function(f){ return f.job.kind === "sub"; });
+    body += row("Self-performed", coSum(selfF), "co-sub-row") + (subF.length ? row("Subs", coSum(subF), "co-sub-row") : "") + row("Total project", coSum(figs), "co-tot-row");
+    return '<p class="section-title">All jobs combined</p>' +
+      '<div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Everything before tax. Click a job to enter its actuals and see its detail. Actual revenue is the contract + change orders, shared across the jobs by estimate price (a job can have its own revenue typed in).</div>' +
+      '<table class="actuals-tbl" style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:14px;"><thead><tr style="text-align:left;color:var(--ink-soft);font-size:11px;"><th></th><th class="num">Est. revenue</th><th class="num">Est. cost</th><th class="num">Est. margin</th><th class="num">Act. revenue</th><th class="num">Act. cost</th><th class="num">Act. margin</th><th class="num">Margin vs est.</th></tr></thead><tbody>' + body + '</tbody></table>';
+  }
   function actualsBlockHtml(c){
-    var a = (c.projectComplete && c.projectComplete.actuals) || {};
+    var jobs = jobList(c), multi = jobs.length > 1;
+    if(!multi || !jobs.some(function(j){ return j.key === closeoutJobSel; })){ if(multi && closeoutJobSel !== "project") closeoutJobSel = "project"; if(!multi) closeoutJobSel = jobs[0].key; }
+    var cur = closeoutJobSel, tabs = "";
+    if(multi){
+      tabs = '<div class="est-jobtabs" style="padding:0 0 10px;"><button type="button" class="est-jtab' + (cur === "project" ? " on" : "") + '" data-cojob="project">Project<small>all jobs combined</small></button>' +
+        jobs.map(function(j){ return '<button type="button" class="est-jtab' + (cur === j.key ? " on" : "") + '" data-cojob="' + esc(j.key) + '">' + esc(j.kind === "sub" ? "Sub · " + j.division + "-S" + j.n : j.division) + '<small>' + esc(j.ref) + '</small></button>'; }).join("") + '</div>';
+    }
+    if(multi && cur === "project") return '<p class="section-title">Actuals vs estimate</p>' + tabs + closeoutProjectHtml(c);
+    var job = jobs.find(function(j){ return j.key === cur; }) || jobs[0], a = coActualsFor(c, jobs, job);
     function v(x){ return (x === undefined || x === null) ? "" : String(x); }
-    var f = closeoutEstimateFigures(c);
-    return '<p class="section-title">Actuals vs estimate</p>' +
-      '<div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Enter the final totals. Estimate side is the latest estimate (labor hours and labor cost count field labor only — PM, travel and misc lines are counted with material). Costs are before tax; tax is added only to the sales price, so margin uses revenue before tax. Revenue is the contract plus change orders.</div>' +
-      '<div class="row2"><div class="field"><label>Actual labor hours</label><input type="number" step="any" min="0" data-actual="laborHours" value="' + esc(v(a.laborHours)) + '"></div>' +
-        '<div class="field"><label>Actual labor cost $</label><input type="number" step="any" min="0" data-actual="laborCost" value="' + esc(v(a.laborCost)) + '"></div></div>' +
-      '<div class="row2"><div class="field"><label>Actual material cost $ <span style="font-weight:400;">(travel, rentals, subs, etc. count here)</span></label><input type="number" step="any" min="0" data-actual="materialCost" value="' + esc(v(a.materialCost)) + '"></div>' +
-        '<div class="field"><label>Sales tax billed $ <span style="font-weight:400;">(optional — blank = scaled from the estimate)</span></label><input type="number" step="any" min="0" data-actual="taxBilled" value="' + esc(v(a.taxBilled)) + '"></div></div>' +
-      '<table class="actuals-tbl" style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:14px;"><thead><tr style="text-align:left;color:var(--ink-soft);font-size:11px;"><th></th><th class="num">Estimate</th><th class="num">Actual</th><th class="num">Variance</th><th class="num">%</th></tr></thead><tbody id="actualsBody">' + closeoutTableHtml(c) + '</tbody></table>' +
-      (f.has ? '' : '<div class="note-empty" style="margin-bottom:10px;">This estimate has no line items, so cost comparisons show — until estimate lines exist.</div>');
+    var f = estFlat(job.sections).length > 0, k = esc(job.key);
+    return '<p class="section-title">Actuals vs estimate' + (multi ? ' — ' + esc(job.ref) : '') + '</p>' + tabs +
+      '<div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Enter the final totals' + (multi ? ' for this job' : '') + '. Estimate side is the latest estimate' + (job.kind === "self" ? ' (labor hours and labor cost count field labor only — PM, travel and misc lines are counted with material)' : ' (the sub\'s price counts as material; PM lines as labor)') + '. Costs are before tax; tax is added only to the sales price, so margin uses revenue before tax.</div>' +
+      '<div class="row2"><div class="field"><label>Actual labor hours</label><input type="number" step="any" min="0" data-actual="laborHours" data-job="' + k + '" value="' + esc(v(a.laborHours)) + '"></div>' +
+        '<div class="field"><label>Actual labor cost $</label><input type="number" step="any" min="0" data-actual="laborCost" data-job="' + k + '" value="' + esc(v(a.laborCost)) + '"></div></div>' +
+      '<div class="row2"><div class="field"><label>Actual material cost $ <span style="font-weight:400;">(' + (job.kind === "sub" ? "the sub\'s bill" : "travel, rentals, subs, etc. count here") + ')</span></label><input type="number" step="any" min="0" data-actual="materialCost" data-job="' + k + '" value="' + esc(v(a.materialCost)) + '"></div>' +
+        '<div class="field"><label>Sales tax billed $ <span style="font-weight:400;">(optional — blank = scaled from the estimate)</span></label><input type="number" step="any" min="0" data-actual="taxBilled" data-job="' + k + '" value="' + esc(v(a.taxBilled)) + '"></div></div>' +
+      (multi ? '<div class="field"><label>Actual revenue before tax $ <span style="font-weight:400;">(optional — blank = this job\'s share of the contract + change orders)</span></label><input type="number" step="any" min="0" data-actual="revenue" data-job="' + k + '" value="' + esc(v(a.revenue)) + '"></div>' : '') +
+      '<table class="actuals-tbl" style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:14px;"><thead><tr style="text-align:left;color:var(--ink-soft);font-size:11px;"><th></th><th class="num">Estimate</th><th class="num">Actual</th><th class="num">Variance</th><th class="num">%</th></tr></thead><tbody id="actualsBody" data-job="' + k + '">' + closeoutTableHtml(c, multi ? job.key : "project") + '</tbody></table>' +
+      (f ? '' : '<div class="note-empty" style="margin-bottom:10px;">This job has no estimate lines yet, so cost comparisons show — until it does.</div>');
   }
   function closeoutPanel(c){
     var pcm = c.projectComplete;
@@ -4874,11 +4955,19 @@
     host.querySelectorAll("[data-actual]").forEach(function(inp){
       inp.addEventListener("input", function(){
         if(!c.projectComplete) c.projectComplete = {};
-        if(!c.projectComplete.actuals || typeof c.projectComplete.actuals !== "object") c.projectComplete.actuals = {};
-        c.projectComplete.actuals[inp.dataset.actual] = inp.value === "" ? "" : (parseFloat(inp.value) || 0);
-        var body = host.querySelector("#actualsBody"); if(body) body.innerHTML = closeoutTableHtml(c);
+        var pcm = c.projectComplete, key = inp.dataset.job || "";
+        if(!pcm.actualsByJob || typeof pcm.actualsByJob !== "object") pcm.actualsByJob = {};
+        if(!pcm.actualsByJob[key]){
+          var jl = jobList(c), jb = jl.find(function(j){ return j.key === key; });
+          pcm.actualsByJob[key] = jb ? Object.assign({}, coActualsFor(c, jl, jb)) : {};   // first edit copies any older single set of actuals
+        }
+        pcm.actualsByJob[key][inp.dataset.actual] = inp.value === "" ? "" : (parseFloat(inp.value) || 0);
+        var body = host.querySelector("#actualsBody"); if(body) body.innerHTML = closeoutTableHtml(c, jobList(c).length > 1 ? key : "project");
         saveCards();
       });
+    });
+    host.querySelectorAll("[data-cojob]").forEach(function(el){
+      el.addEventListener("click", function(ev){ ev.preventDefault(); closeoutJobSel = el.dataset.cojob; renderDetail(); });
     });
     // Project number override — rare, deliberate action: confirm, then type the new number.
     host.querySelectorAll("[data-hot]").forEach(function(b){
@@ -5416,6 +5505,16 @@
       });
     });
 
+    var addOn = host.querySelector("#addOnsiteBtn");
+    if(addOn) addOn.addEventListener("click", function(){
+      var co = host.querySelector("#onsiteCo").value; if(!co) return;
+      if(!Array.isArray(c.projectCreated.onsiteCompanies)) c.projectCreated.onsiteCompanies = [];
+      c.projectCreated.onsiteCompanies.push({company:co, role:host.querySelector("#onsiteRole").value});
+      saveCards(); renderDetail();
+    });
+    host.querySelectorAll("[data-onsite-del]").forEach(function(b){
+      b.addEventListener("click", function(){ c.projectCreated.onsiteCompanies.splice(Number(b.dataset.onsiteDel), 1); saveCards(); renderDetail(); });
+    });
     // Bid instructions (Overview tab) — same save-on-click log pattern as PM notes
     var addBidInstruction = host.querySelector("#addBidInstructionBtn");
     if(addBidInstruction){
@@ -5713,7 +5812,52 @@
   /* ---------------- Estimate page (one per estimate version) ---------------- */
   var estCtx = null, estSaveTimer = null, estFocusId = null, estImportOpen = false, estCollapsed = {};
   function estCard(){ return estCtx ? cards.find(function(x){ return x.id === estCtx.cardId; }) : null; }
-  function estVer(){ var c = estCard(); return c ? c.estimateVersions[estCtx.vi] : null; }
+  function estRealVer(){ var c = estCard(); return c ? c.estimateVersions[estCtx.vi] : null; }
+  // On a sub tab, estVer() returns a stand-in whose .estimate is that sub's own estimate, so every estimate-screen function works on it unchanged.
+  function estVer(){
+    var v = estRealVer(); if(!v) return null;
+    if(estCtx.job && estCtx.job !== "main" && v.estimate){
+      var sb = (v.estimate.subs || []).find(function(x){ return x.id === estCtx.job; });
+      if(sb){ var px = Object.create(v); px.estimate = sb; return px; }
+      estCtx.job = "main";
+    }
+    return v;
+  }
+  // ---- Projects, Jobs and subs: a Job number is always built from the project number + division (+ sub number), never typed.
+  function divLabel(code){ var d = CONFIG.DIVISIONS.find(function(x){ return x[0] === code; }); return d ? d[1] : code; }
+  function defaultDivision(c){ var f = (c && c.divisions) || {}; for(var k in CONFIG.DIVISION_FLAG_MAP){ if(f[k]) return CONFIG.DIVISION_FLAG_MAP[k]; } return CONFIG.DIVISIONS[0][0]; }
+  function subsOf(v){ return (v && v.estimate && Array.isArray(v.estimate.subs)) ? v.estimate.subs : []; }
+  function makeSub(mainE, division, name, sections){
+    var nums = (mainE.subs || []).map(function(x){ return Number(x.n) || 0; }), n = (nums.length ? Math.max.apply(null, nums) : 0) + 1;
+    return {id:uid(), isSub:true, n:n, division:division, name:name || "", taxRate:Number(mainE.taxRate) || 0,
+      materialMarkup:CONFIG.SUB_DEFAULTS.materialMarkup, laborMarkup:mainE.laborMarkup, scope:"",
+      sections:sections || [{id:uid(), title:"Subcontractor price", scope:"", subsections:[{id:uid(), title:"Sub price", items:[{id:uid(), type:"material", description:"Sub price (as a whole)", qty:1, unit:"ls", unitCost:0, markup:null, taxable:true}]}]}]};
+  }
+  function jobListOf(c, v){
+    var mainE = (v && v.estimate) || {taxRate:0, materialMarkup:0, laborMarkup:0, sections:[]}, def = defaultDivision(c), jobs = [], order = [], groups = {};
+    (mainE.sections || []).forEach(function(sec){
+      if(sec.off === true) return;
+      var d = sec.division || def;
+      if(!groups[d]){ groups[d] = {key:"self:" + d, kind:"self", division:d, ref:c.id + "-" + d, sections:[], e:mainE}; order.push(d); }
+      groups[d].sections.push(sec);
+    });
+    if(!order.length){ groups[def] = {key:"self:" + def, kind:"self", division:def, ref:c.id + "-" + def, sections:[], e:mainE}; order.push(def); }
+    order.forEach(function(d){ jobs.push(groups[d]); });
+    subsOf(v).forEach(function(sb){
+      jobs.push({key:"sub:" + sb.id, kind:"sub", division:sb.division, n:sb.n, name:sb.name || "", ref:c.id + "-" + sb.division + "-S" + sb.n,
+        sections:(sb.sections || []).filter(function(x){ return x.off !== true; }), e:Object.assign({}, sb, {taxRate:Number(mainE.taxRate) || 0}), sub:sb});
+    });
+    jobs.forEach(function(j){
+      j.t = estCalc(estFlat(j.sections), j.e); j.price = j.t.matPrice + j.t.labPrice; j.cost = j.t.matCost + j.t.labCost;
+      j.margin = j.price - j.cost; j.pct = j.price ? j.margin / j.price * 100 : null;
+    });
+    return jobs;
+  }
+  function jobList(c){ var vers = c.estimateVersions || []; return jobListOf(c, vers[vers.length - 1]); }
+  function jobSums(jobs){
+    function sum(list){ var p = 0, k = 0; list.forEach(function(j){ p += j.price; k += j.cost; }); return {price:p, cost:k, margin:p - k, pct:p ? (p - k) / p * 100 : null}; }
+    return {self:sum(jobs.filter(function(j){ return j.kind === "self"; })), sub:sum(jobs.filter(function(j){ return j.kind === "sub"; })), total:sum(jobs)};
+  }
   function r2(x){ return Math.round((Number(x) || 0) * 100) / 100; }
   function ensureEstimate(v){
     if(!v.estimate || typeof v.estimate !== "object") v.estimate = {};
@@ -5725,6 +5869,7 @@
     if(typeof e.hoursPerDay !== "number") e.hoursPerDay = CONFIG.ESTIMATE_CREW.hoursPerDay;
     if(typeof e.cables !== "number") e.cables = null;
     if(!Array.isArray(e.sections)) e.sections = [];
+    if(!e.isSub && !Array.isArray(e.subs)) e.subs = [];
     e.sections.forEach(function(sec){ if(!Array.isArray(sec.subsections)) sec.subsections = []; sec.subsections.forEach(function(u){ if(!Array.isArray(u.items)) u.items = []; }); });
     return e;
   }
@@ -5737,9 +5882,8 @@
   function estOff(sections){ return sections.filter(function(x){ return x.off === true; }); }
   function estLineCount(v){
     var n = 0;
-    if(v && v.estimate && Array.isArray(v.estimate.sections)){
-      v.estimate.sections.forEach(function(sec){ (sec.subsections || []).forEach(function(u){ n += (u.items || []).length; }); });
-    }
+    function count(list){ (list || []).forEach(function(sec){ (sec.subsections || []).forEach(function(u){ n += (u.items || []).length; }); }); }
+    if(v && v.estimate){ count(v.estimate.sections); subsOf(v).forEach(function(sb){ count(sb.sections); }); }
     return n;
   }
   function estItemNums(it, e){
@@ -5777,16 +5921,20 @@
   }
   function estSyncVersion(v){
     if(!v || !v.estimate || !estLineCount(v)) return;
-    var t = estCalc(estFlat(estOn(v.estimate.sections)), v.estimate);
-    v.materialPrice = r2(t.matPrice); v.laborPrice = r2(t.labPrice); v.tax = r2(t.tax); v.laborHours = r2(t.hours);
+    var t = estCalc(estFlat(estOn(v.estimate.sections)), v.estimate), hrs = t.hours;
+    subsOf(v).forEach(function(sb){
+      sb.taxRate = Number(v.estimate.taxRate) || 0;
+      var st = estCalc(estFlat(estOn(sb.sections)), sb); t.matPrice += st.matPrice; t.labPrice += st.labPrice; t.tax += st.tax;
+    });
+    v.materialPrice = r2(t.matPrice); v.laborPrice = r2(t.labPrice); v.tax = r2(t.tax); v.laborHours = r2(hrs);
   }
   function estSaveSoon(){
-    estSyncVersion(estVer());
+    estSyncVersion(estRealVer());
     clearTimeout(estSaveTimer);
     estSaveTimer = setTimeout(function(){ saveCards(); }, 700);
   }
   function openEstimate(cardId, vi){
-    estCtx = {cardId:cardId, vi:vi};
+    estCtx = {cardId:cardId, vi:vi, job:"main"};
     var v = estVer(); if(!v) return;
     ensureEstimate(v);
     estImportOpen = false; estCollapsed = {};
@@ -5795,7 +5943,7 @@
   }
   function closeEstimate(){
     clearTimeout(estSaveTimer);
-    var v = estVer();
+    var v = estRealVer();
     if(v){ estSyncVersion(v); saveCards(); }
     document.getElementById("estimateScreen").style.display = "none";
     estCtx = null;
@@ -5829,6 +5977,16 @@
     setTxt(host, "#estT_hours", String(r2(t.hours)));
     var g = estGlance(t, e);
     ["cables","days","perCable","hrsPerCable","labShare","margin","sellRate"].forEach(function(k){ setTxt(host, "#estG_" + k, g[k]); });
+    var rvv = estRealVer(), cc = estCard();
+    if(rvv && cc){
+      var sums = jobSums(jobListOf(cc, rvv));
+      function rp(x){ return x.price ? (Math.round(x.pct * 10) / 10) + "%" : "—"; }
+      setTxt(host, "#estR_self", rp(sums.self)); setTxt(host, "#estR_sub", rp(sums.sub)); setTxt(host, "#estR_total", rp(sums.total));
+      var tabs = host.querySelectorAll(".est-jtab:not(.add) small");
+      var jl = jobListOf(cc, rvv), selfJ = jl.filter(function(j){ return j.kind === "self"; });
+      if(tabs[0]) tabs[0].textContent = selfJ.map(function(j){ return j.ref; }).join(", ") + " · " + money(selfJ.reduce(function(a, j){ return a + j.price; }, 0));
+      jl.filter(function(j){ return j.kind === "sub"; }).forEach(function(j, i){ if(tabs[i + 1]) tabs[i + 1].textContent = j.ref + " · " + money(j.price); });
+    }
   }
   function itemRowHtml(it, e){
     var n = estItemNums(it, e), lab = n.lab, defMk = lab ? e.laborMarkup : e.materialMarkup;
@@ -5883,6 +6041,7 @@
       '<label class="checkline" title="Untick to leave this section out of the totals (an alternate, or just exploring pricing)"><input type="checkbox" data-f="secon"' + (sec.off ? '' : ' checked') + '> Include</label>' +
       (sec.off ? '<span class="alt-tag">Alternate — not in totals</span>' : '') +
       '<input class="est-title" data-f="sectitle" value="' + esc(sec.title || "") + '" placeholder="Section">' +
+      (e.isSub ? '' : '<select class="compact-input est-div" data-f="secdiv" title="Which division this section belongs to (its job number is the project number + this)">' + CONFIG.DIVISIONS.map(function(d){ var cur = sec.division || defaultDivision(estCard()); return '<option value="' + d[0] + '"' + (cur === d[0] ? " selected" : "") + '>' + d[0] + '</option>'; }).join("") + '</select>') +
       '<span class="mono" style="font-weight:700;font-size:15px;" data-sectotal="' + sec.id + '">' + money(estCalc(estFlat([sec]), e).total) + '</span>' +
       '<button class="est-mv" data-act="secup" title="Move up">▲</button><button class="est-mv" data-act="secdn" title="Move down">▼</button>' +
       '<button class="est-mv" data-act="copysec" title="Copy this section (paste it into any estimate)">📋</button><button class="est-mv" data-act="dupsec" title="Duplicate this section right here">⧉</button>' +
@@ -5891,22 +6050,43 @@
         '<span class="est-sec-nums">Subtotal <b data-secprice="' + sec.id + '">' + money(secT.matPrice + secT.labPrice) + '</b> · Tax <b data-sectax="' + sec.id + '">' + money(secT.tax) + '</b></span></div>' +
       (col ? '' : sec.subsections.map(function(u){ return subHtml(u, e); }).join("") + '<div style="padding:0 12px 12px;"><button class="add-row-btn" data-act="addsub">+ Add subsection</button> <button class="add-row-btn" data-act="addpkg">+ Package</button></div>') + '</div>';
   }
+  function jobTabsHtml(c, rv){
+    var jobs = jobListOf(c, rv), cur = estCtx.job || "main", selfs = jobs.filter(function(j){ return j.kind === "self"; });
+    var selfPrice = selfs.reduce(function(a, j){ return a + j.price; }, 0);
+    var out = '<div class="est-jobtabs"><button type="button" class="est-jtab' + (cur === "main" ? " on" : "") + '" data-act="jobtab" data-job="main">Main · self-performed<small>' + esc(selfs.map(function(j){ return j.ref; }).join(", ")) + ' · ' + money(selfPrice) + '</small></button>';
+    jobs.filter(function(j){ return j.kind === "sub"; }).forEach(function(j){
+      out += '<button type="button" class="est-jtab' + (cur === j.sub.id ? " on" : "") + '" data-act="jobtab" data-job="' + j.sub.id + '">Sub · ' + esc(j.division + "-S" + j.n) + (j.name ? " · " + esc(j.name) : "") + '<small>' + esc(j.ref) + ' · ' + money(j.price) + '</small></button>';
+    });
+    return out + '<button type="button" class="est-jtab add" data-act="addsub">＋ Add sub</button></div>';
+  }
+  function rollupHtml(c, rv){
+    var sums = jobSums(jobListOf(c, rv));
+    function pct(x){ return x.price ? (Math.round(x.pct * 10) / 10) + "%" : "—"; }
+    return '<div title="Self-performed work only (before tax)">Self-performed margin<strong id="estR_self">' + pct(sums.self) + '</strong></div>' +
+      '<div title="Subcontracted work only (before tax)">Sub margin<strong id="estR_sub">' + pct(sums.sub) + '</strong></div>' +
+      '<div title="Whole project, self-performed + subs (before tax)">Total margin<strong id="estR_total">' + pct(sums.total) + '</strong></div>';
+  }
   function renderEstimate(){
     var c = estCard(), v = estVer(); if(!c || !v) return;
-    var e = ensureEstimate(v), host = document.getElementById("estimateScreen");
+    var e = ensureEstimate(v), host = document.getElementById("estimateScreen"), rv = estRealVer(), isSub = !!e.isSub;
+    if(isSub) e.taxRate = Number(rv.estimate.taxRate) || 0;
     var oldBody = host.querySelector(".est-body"), scroll = oldBody ? oldBody.scrollTop : 0;
     var t = estCalc(estFlat(estOn(e.sections)), e), g = estGlance(t, e), altSecs = estOff(e.sections), altT = estCalc(estFlat(altSecs), e);
     host.innerHTML =
       '<div class="est-head"><button class="btn back-btn" data-act="back">← Back to card</button>' +
         '<h2>Estimate — ' + esc(c.projectName || "Untitled") + ' <span class="mono" style="font-weight:400;color:var(--ink-soft);">' + esc(c.id) + ' · V' + (estCtx.vi + 1) + (v.stage ? " · " + esc(v.stage) : "") + '</span></h2>' +
         '<button class="btn small" data-act="toggleimport">⬆ Import JSON</button><button class="btn small" data-act="exportjson">⬇ Export JSON</button></div>' +
+      jobTabsHtml(c, rv) +
       '<div class="est-set">' +
-        '<div class="field"><label>Tax rate %</label><input type="number" step="any" style="width:90px;" data-f="taxRate" value="' + esc(String(e.taxRate)) + '"></div>' +
+        (isSub ? '<div class="field"><label>Sub (company)</label><input type="text" style="width:170px;" data-f="subname" value="' + esc(e.name || "") + '" placeholder="Who is the sub?"></div>' +
+          '<div class="field"><label>Division</label><select data-f="subdiv" style="width:140px;">' + CONFIG.DIVISIONS.map(function(d){ return '<option value="' + d[0] + '"' + (e.division === d[0] ? " selected" : "") + '>' + esc(d[0] + " — " + d[1]) + '</option>'; }).join("") + '</select></div>' : '') +
+        (isSub ? '' : '<div class="field"><label>Tax rate %</label><input type="number" step="any" style="width:90px;" data-f="taxRate" value="' + esc(String(e.taxRate)) + '"></div>') +
         '<div class="field"><label>Default material markup %</label><input type="number" step="any" style="width:90px;" data-f="materialMarkup" value="' + esc(String(e.materialMarkup)) + '"></div>' +
         '<div class="field"><label>Default labor markup %</label><input type="number" step="any" style="width:90px;" data-f="laborMarkup" value="' + esc(String(e.laborMarkup)) + '"></div>' +
+        (isSub ? '<button class="btn small" data-act="delsubjob" title="Remove this sub and everything on this tab" style="margin-bottom:9px;color:var(--red);">🗑 Remove this sub</button>' :
         '<div class="field"><label>Total cables</label><input type="number" step="any" style="width:90px;" data-f="cables" value="' + (e.cables === null ? "" : esc(String(e.cables))) + '" placeholder="count"></div>' +
         '<div class="field"><label>Techs</label><input type="number" step="any" style="width:64px;" data-f="techs" value="' + esc(String(e.techs)) + '"></div>' +
-        '<div class="field"><label>Hours / tech / day</label><input type="number" step="any" style="width:64px;" data-f="hoursPerDay" value="' + esc(String(e.hoursPerDay)) + '"></div>' +
+        '<div class="field"><label>Hours / tech / day</label><input type="number" step="any" style="width:64px;" data-f="hoursPerDay" value="' + esc(String(e.hoursPerDay)) + '"></div>') +
         ((clipGet() && clipGet().kind === "sections") ? '<button class="btn small" data-act="pastesec" title="Paste the copied section(s) at the end of this estimate" style="margin-bottom:9px;">📥 Paste section' + (clipGet().data.length > 1 ? 's' : '') + '</button>' : '') +
         '<div class="field"><label>Tax on all material</label><label class="checkline" style="margin-top:6px;"><input type="checkbox" id="estMasterTax" data-act="mastertax"> Taxable</label></div>' +
         '<button class="btn small" data-act="clearmk" title="Remove every per-line markup so all lines follow the defaults" style="margin-bottom:9px;">Reset line markups</button>' +
@@ -5931,7 +6111,8 @@
         '<div>Labor hrs / cable<strong id="estG_hrsPerCable">' + g.hrsPerCable + '</strong></div>' +
         '<div>Labor share of price<strong id="estG_labShare">' + g.labShare + '</strong></div>' +
         '<div title="(price - cost) / price, before tax">Gross margin<strong id="estG_margin">' + g.margin + '</strong></div>' +
-        '<div>Labor sell rate<strong id="estG_sellRate">' + g.sellRate + '</strong></div></div>';
+        '<div>Labor sell rate<strong id="estG_sellRate">' + g.sellRate + '</strong></div></div>' +
+      '<div class="est-foot est-glance est-roll"><div style="font-size:11px;color:var(--ink-soft);align-self:center;">Whole project →</div>' + rollupHtml(c, rv) + '</div>';
     var nb = host.querySelector(".est-body"); if(nb) nb.scrollTop = scroll;
     var mtx = host.querySelector("#estMasterTax");
     if(mtx){
@@ -5963,23 +6144,30 @@
     var data = JSON.parse(txt);
     var secs = Array.isArray(data) ? data : (data.sections || (data.items ? [{title:"Imported", items:data.items}] : null));
     if(!Array.isArray(secs)) throw new Error('Expected "sections" (or "items") in the JSON');
-    var out = secs.map(function(sc, i){
+    function parseSecs(secs, withDiv){ return secs.map(function(sc, i){
       var subs = Array.isArray(sc.subsections) ? sc.subsections : (Array.isArray(sc.items) ? [{title:sc.title || "Items", items:sc.items}] : []);
-      return {id:uid(), title:String(sc.title || ("Section " + (i + 1))), scope:String(sc.scope || ""), off:(sc.include === false), subsections: subs.map(function(u, j){
+      var o = {id:uid(), title:String(sc.title || ("Section " + (i + 1))), scope:String(sc.scope || ""), off:(sc.include === false), subsections: subs.map(function(u, j){
         return {id:uid(), title:String(u.title || ("Subsection " + (j + 1))), items:(Array.isArray(u.items) ? u.items : []).map(estNormItem)};
       })};
-    });
-    return {sections:out, data:(Array.isArray(data) ? {} : data)};
+      if(withDiv && sc.division && CONFIG.DIVISIONS.some(function(d){ return d[0] === sc.division; })) o.division = sc.division;
+      return o;
+    }); }
+    var out = parseSecs(secs, true), subsIn = (!Array.isArray(data) && Array.isArray(data.subs)) ? data.subs.filter(function(x){ return x && Array.isArray(x.sections); }).map(function(x){
+      return {division:CONFIG.DIVISIONS.some(function(d){ return d[0] === x.division; }) ? x.division : CONFIG.DIVISIONS[0][0], name:String(x.name || ""), materialMarkup:(typeof x.materialMarkup === "number" ? x.materialMarkup : undefined), laborMarkup:(typeof x.laborMarkup === "number" ? x.laborMarkup : undefined), sections:parseSecs(x.sections, false)};
+    }) : [];
+    return {sections:out, subs:subsIn, data:(Array.isArray(data) ? {} : data)};
   }
   function estDoImport(host){
     var txt = (host.querySelector("#estImportText").value || "").trim();
     if(!txt){ toast("Paste the JSON first, or choose a file"); return; }
     var parsed;
     try{ parsed = estParseImport(txt); }catch(err){ toast("Couldn't read that JSON: " + err.message); return; }
-    var e = ensureEstimate(estVer());
+    estCtx.job = "main";
+    var e = ensureEstimate(estRealVer());
     var mode = (host.querySelector('input[name="estMode"]:checked') || {}).value;
+    function addParsedSubs(){ parsed.subs.forEach(function(ps){ var sb = makeSub(e, ps.division, ps.name, ps.sections); if(ps.materialMarkup !== undefined) sb.materialMarkup = ps.materialMarkup; if(ps.laborMarkup !== undefined) sb.laborMarkup = ps.laborMarkup; e.subs.push(sb); }); }
     if(mode === "replace"){
-      e.sections = parsed.sections;
+      e.sections = parsed.sections; e.subs = []; addParsedSubs();
       var d = parsed.data;
       if(typeof d.taxRate === "number") e.taxRate = d.taxRate;
       if(typeof d.materialMarkup === "number") e.materialMarkup = d.materialMarkup;
@@ -5989,7 +6177,7 @@
     } else {
       if(!e.scope && typeof parsed.data.scope === "string") e.scope = parsed.data.scope;
       if(e.cables === null && typeof parsed.data.cableCount === "number") e.cables = parsed.data.cableCount;
-      e.sections = e.sections.concat(parsed.sections);
+      e.sections = e.sections.concat(parsed.sections); addParsedSubs();
       if(typeof parsed.data.taxRate === "number" && !e.taxRate) e.taxRate = parsed.data.taxRate;
     }
     estImportOpen = false;
@@ -6003,6 +6191,31 @@
       var act = b.dataset.act, v = estVer(); if(!v) return;
       var e = ensureEstimate(v), r = estFind(b);
       if(act === "back"){ closeEstimate(); return; }
+      if(act === "jobtab"){ estCtx.job = b.dataset.job || "main"; estCollapsed = {}; renderEstimate(); return; }
+      if(act === "delsubjob"){
+        var rve = estRealVer().estimate, sbx = (rve.subs || []).find(function(x){ return x.id === estCtx.job; });
+        if(!sbx) return;
+        if(!confirm("Remove sub " + sbx.division + "-S" + sbx.n + (sbx.name ? " (" + sbx.name + ")" : "") + " and everything on its tab?")) return;
+        rve.subs.splice(rve.subs.indexOf(sbx), 1); estCtx.job = "main"; estSaveSoon(); renderEstimate(); toast("Sub removed"); return;
+      }
+      if(act === "addsub"){
+        var old = document.querySelector(".est-ne-pop"); if(old) old.remove();
+        var pop = document.createElement("div"); pop.className = "est-ne-pop";
+        pop.innerHTML = '<div><b>Add a sub</b> — it gets the next sub number automatically</div>' +
+          '<select id="newSubDiv">' + CONFIG.DIVISIONS.map(function(d){ return '<option value="' + d[0] + '">' + esc(d[0] + " — " + d[1]) + '</option>'; }).join("") + '</select>' +
+          '<input type="text" id="newSubName" placeholder="Sub company (optional)">' +
+          '<button type="button" class="btn small primary" data-ns="ok">Add sub</button><button type="button" class="btn small" data-ns="x">Cancel</button>';
+        document.body.appendChild(pop);
+        var rc = b.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(window.innerWidth - 310, rc.left)) + "px"; pop.style.top = Math.min(window.innerHeight - 210, rc.bottom + 4) + "px";
+        pop.addEventListener("click", function(x){
+          var k = x.target.closest("[data-ns]"); if(!k) return;
+          if(k.dataset.ns === "ok"){
+            var mainE = ensureEstimate(estRealVer()), sb = makeSub(mainE, pop.querySelector("#newSubDiv").value, pop.querySelector("#newSubName").value.trim());
+            mainE.subs.push(sb); estCtx.job = sb.id; estSaveSoon(); pop.remove(); renderEstimate(); toast("Added sub " + sb.division + "-S" + sb.n);
+          } else pop.remove();
+        });
+        return;
+      }
       if(act === "toggleimport"){ estImportOpen = !estImportOpen; renderEstimate(); return; }
       if(act === "copysec" || act === "dupsec" || act === "copyline" || act === "pastelines" || act === "pastesec"){
         var rr = estFind(ev.target);
@@ -6024,9 +6237,12 @@
       }
       if(act === "clearmk"){ estFlat(e.sections).forEach(function(it){ it.markup = null; }); estSaveSoon(); renderEstimate(); toast("Line markups reset — every line follows the defaults"); return; }
       if(act === "exportjson"){
-        var blob = new Blob([JSON.stringify({taxRate:e.taxRate, materialMarkup:e.materialMarkup, laborMarkup:e.laborMarkup, scope:e.scope || "", cableCount:e.cables === null ? undefined : e.cables,
-          sections:e.sections.map(function(sec){ return {title:sec.title, scope:sec.scope || "", include:(sec.off ? false : undefined), subsections:sec.subsections.map(function(u){ return {title:u.title, items:u.items.map(function(it){
-            var o = {type:it.type, description:it.description, qty:it.qty, unit:it.unit, unitCost:it.unitCost}; if(it.markup !== null && it.markup !== undefined) o.markup = it.markup; if(it.taxable === false && it.type !== "labor") o.taxable = false; return o; })}; })}; })}, null, 2)], {type:"application/json"});
+        function secsOut(list, withDiv){ return list.map(function(sec){ return {title:sec.title, scope:sec.scope || "", division:(withDiv && sec.division) ? sec.division : undefined, include:(sec.off ? false : undefined), subsections:sec.subsections.map(function(u){ return {title:u.title, items:u.items.map(function(it){
+            var o = {type:it.type, description:it.description, qty:it.qty, unit:it.unit, unitCost:it.unitCost}; if(it.markup !== null && it.markup !== undefined) o.markup = it.markup; if(it.taxable === false && it.type !== "labor") o.taxable = false; return o; })}; })}; }); }
+        var me = estRealVer().estimate;
+        var blob = new Blob([JSON.stringify({taxRate:me.taxRate, materialMarkup:me.materialMarkup, laborMarkup:me.laborMarkup, scope:me.scope || "", cableCount:me.cables === null ? undefined : me.cables,
+          sections:secsOut(me.sections, true),
+          subs:(me.subs && me.subs.length) ? me.subs.map(function(sb){ return {division:sb.division, name:sb.name || undefined, materialMarkup:sb.materialMarkup, laborMarkup:sb.laborMarkup, scope:sb.scope || undefined, sections:secsOut(sb.sections, false)}; }) : undefined}, null, 2)], {type:"application/json"});
         var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "estimate-" + estCtx.cardId + "-V" + (estCtx.vi + 1) + ".json"; a.click(); URL.revokeObjectURL(a.href);
         return;
       }
@@ -6140,6 +6356,9 @@
       if(f === "sectitle" && r.sec) r.sec.title = val;
       else if(f === "secscope" && r.sec) r.sec.scope = val;
       else if(f === "secon" && r.sec){ r.sec.off = !val; rerender = true; }
+      else if(f === "secdiv" && r.sec){ r.sec.division = val; rerender = true; }
+      else if(f === "subname"){ e.name = val; if(ev.type === "change") rerender = true; }
+      else if(f === "subdiv"){ e.division = val; rerender = true; }
       else if(f === "scope") e.scope = val;
       else if(f === "cables") e.cables = (val === "" || isNaN(parseFloat(val))) ? null : parseFloat(val);
       else if(f === "techs" || f === "hoursPerDay") e[f] = parseFloat(val) || 0;
