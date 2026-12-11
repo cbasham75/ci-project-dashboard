@@ -433,6 +433,13 @@
   .actuals-tbl .num{text-align:right;font-family:'IBM Plex Mono',monospace;white-space:nowrap;}
   .var-good{color:var(--green);}
   .var-bad{color:var(--red);}
+  .hot-btn{border:none;background:none;cursor:pointer;font-size:20px;opacity:.22;padding:0 1px;filter:grayscale(.6);}
+  .hot-btn.on{opacity:1;filter:none;}
+  .tile-hot{font-size:11px;letter-spacing:-1px;margin-left:6px;}
+  .est-sec-before{box-shadow:0 -3px 0 0 var(--navy,#1F4E5F);}
+  .est-sec-after{box-shadow:0 3px 0 0 var(--navy,#1F4E5F);}
+  .est-sec-dragging{opacity:.45;}
+  .est-sec-grip{margin-right:4px;}
   .est-ne{color:#b7791f;font-weight:800;font-size:13px;}
   .est-ne[hidden]{display:inline-block;visibility:hidden;}
   .est-ne-pop{position:fixed;z-index:200;background:#fff;border:1px solid var(--border,#ccc);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);padding:10px;display:flex;flex-direction:column;gap:6px;max-width:300px;font-size:12px;}
@@ -788,6 +795,10 @@
         <label>Salesperson (alerted when estimate is complete)</label>
         <select id="f_salesperson"></select>
       </div>
+      <div class="field">
+        <label>Bid instructions (optional)</label>
+        <textarea id="f_bidInstructions" placeholder="How to bid, who to send it to, what's required…"></textarea>
+      </div>
     </div>
     <div class="field" style="padding:0 20px;">
       <label>Documents (optional) — plans, specs, addenda…</label>
@@ -938,7 +949,10 @@
     UPDATE_COUNTDOWN_S: 60,           // required updates: seconds before the page reloads
     UPDATE_LATER_MS: 1800000,         // optional updates: how long "Later" hides the bar
     APP_UPDATE_REQUIRED: false,       // set to the word true in a big release to make signed-in users reload after the countdown (the OLD page reads this from the NEW file)
-    COLUMN_SORTS: [["manual","Manual order"],["status","Status"],["due","Due date"],["name","Name A–Z"],["value","Value (high to low)"],["newest","Newest first"],["oldest","Oldest first"],["progress","% complete"]],
+    EST_CLIP_KEY: "ci_estimate_clipboard",
+    HOTNESS_MAX: 4,
+    HOTNESS_LABELS: ["", "Mild", "Warm", "Hot", "Very hot"],
+    COLUMN_SORTS: [["manual","Manual order"],["status","Status"],["due","Due date"],["name","Name A–Z"],["value","Value (high to low)"],["newest","Newest first"],["oldest","Oldest first"],["progress","% complete"],["hot","Hotness (hottest first)"],["hotlow","Hotness (coolest first)"]],
     WO_ALLOT_PCT: 90,                   // work order: allotted labor hours = this % of counted estimate labor hours
     WO_EXCLUDE_SECTIONS: ["general & project costs"],   // labor in these estimate sections is not counted
     WO_EXCLUDE_WORDS: "pm|project manage\\w*|travel|misc\\w*",   // labor lines/subsections matching these words are not counted
@@ -967,7 +981,7 @@
     DEFAULT_ROLES: [{key:"billing",label:"Billing",people:["Hollie Treese"]},{key:"sales",label:"Sales",people:["Tyler Murray"]},{key:"estimates",label:"Estimates",people:["Chris Basham"]},{key:"ops",label:"Ops/Projects",people:["Hali McNair","Kerry Peace"]}],
     DEFAULT_ALERT_ROUTES: {estimateCompleteFallback:"sales"},
     // Shown small in the header so you can tell which version loaded. Bump with every delivery: whole number = big change, decimal = small change.
-    APP_VERSION: "7.3",
+    APP_VERSION: "7.4",
     CALENDAR_DEFAULT_MODE: "rolling",   // "rolling" (weeks) or "month"
     CAL_WEEKS_BEFORE: 1,                // rolling view: weeks shown before the current week
     CAL_WEEKS_AFTER: 3,                 // rolling view: weeks shown after the current week
@@ -1683,6 +1697,14 @@
 
   var COLSORT_KEY = "ci_col_sort_v1", colSort = {};
   try { colSort = JSON.parse(localStorage.getItem(COLSORT_KEY)) || {}; } catch(e){ colSort = {}; }
+  // Hotness: 1–4 chili peppers, a card with none set counts as 1.
+  function hotOf(c){ var n = Math.round(Number(c && c.hotness)) || 1; return Math.max(1, Math.min(CONFIG.HOTNESS_MAX, n)); }
+  function hotPeppers(n){ var out = ""; for(var i = 0; i < n; i++) out += "🌶️"; return out; }
+  function hotPickHtml(c){
+    var n = hotOf(c), out = "";
+    for(var i = 1; i <= CONFIG.HOTNESS_MAX; i++) out += '<button type="button" class="hot-btn' + (i <= n ? " on" : "") + '" data-hot="' + i + '" title="' + esc(i + " — " + (CONFIG.HOTNESS_LABELS[i] || "")) + '">🌶️</button>';
+    return out + ' <span style="font-size:12px;color:var(--ink-soft);">' + esc(CONFIG.HOTNESS_LABELS[n] || "") + '</span>';
+  }
   function sortColCards(list, mode){
     if(!mode || mode === "manual") return list;
     function nm(c){ return String(c.projectName || "").toLowerCase(); }
@@ -1695,6 +1717,8 @@
       value: function(a, b){ return tileValue(b) - tileValue(a); },
       newest: function(a, b){ return String(b.createdAt || "").localeCompare(String(a.createdAt || "")); },
       oldest: function(a, b){ return String(a.createdAt || "").localeCompare(String(b.createdAt || "")); },
+      hot: function(a, b){ return (hotOf(b) - hotOf(a)) || (tileValue(b) - tileValue(a)); },
+      hotlow: function(a, b){ return (hotOf(a) - hotOf(b)) || (tileValue(b) - tileValue(a)); },
       progress: function(a, b){ return (Number(b.pm && b.pm.percentComplete) || 0) - (Number(a.pm && a.pm.percentComplete) || 0); }
     }[mode];
     return cmp ? list.slice().sort(cmp) : list;
@@ -3800,7 +3824,7 @@
       searchTagHtml(card.id) +
       badgeHtml +
       versionNote +
-      '<div class="foot"><span class="value">' + money(tileValue(card)) + '</span>' + dueHtml + '</div>' +
+      '<div class="foot"><span class="value">' + money(tileValue(card)) + '</span><span class="tile-hot" title="Hotness ' + hotOf(card) + ' of ' + CONFIG.HOTNESS_MAX + '">' + hotPeppers(hotOf(card)) + '</span>' + dueHtml + '</div>' +
       pmBar;
 
     el.addEventListener("dragstart", function(e){
@@ -3977,6 +4001,7 @@
     ["f_projectName","f_address","f_projectCustomer","f_bidDueDate"]
       .forEach(function(id){ document.getElementById(id).value = ""; });
     document.getElementById("f_bidDueTime").value = CONFIG.TIME_DEFAULT;
+    document.getElementById("f_bidInstructions").value = "";
     document.getElementById("f_salesperson").innerHTML = teamMemberOptionsHtml("");
     document.getElementById("f_div_scs").checked = false;
     document.getElementById("f_div_security").checked = false;
@@ -4013,6 +4038,8 @@
       bidDueDate: document.getElementById("f_bidDueDate").value,
       bidDueTime: document.getElementById("f_bidDueTime").value
     });
+    var bi = document.getElementById("f_bidInstructions").value.trim();
+    if(bi) card.bidInstructions.push({text:bi, user:getUser() || "Unknown", timestamp:new Date().toISOString()});
     cards.push(card);
     saveCards();
     renderBoard();
@@ -4114,7 +4141,8 @@
     return '<div>Contract amount<strong>' + money(c.contractAmount) + '</strong></div>' +
       '<div>Change orders<strong>' + money(coTotal) + '</strong></div>' +
       '<div>' + (COLUMNS.findIndex(function(k){ return k.key === c.status; }) < COLUMNS.findIndex(function(k){ return k.key === "project_created"; }) ? "Estimate value" : "Total value") + '<strong>' + money(tileValue(c)) + '</strong></div>' +
-      '<div>% complete<strong>' + (Number(c.pm.percentComplete)||0) + '%</strong></div>';
+      '<div>% complete<strong>' + (Number(c.pm.percentComplete)||0) + '%</strong></div>' +
+      '<div>Hotness<strong style="font-size:14px;" title="' + esc(CONFIG.HOTNESS_LABELS[hotOf(c)] || "") + '">' + hotPeppers(hotOf(c)) + '</strong></div>';
   }
 
   // Re-render without losing keyboard focus. Deferred one tick so that, when the re-render was
@@ -4261,6 +4289,7 @@
   }
   function overviewPanel(c){
     return '' +
+      '<div class="field"><label>Hotness <span style="font-weight:400;">(how hot is this one — 1 to ' + CONFIG.HOTNESS_MAX + ' peppers)</span></label><div id="hotPick">' + hotPickHtml(c) + '</div></div>' +
       '<div class="field"><label>Project number</label>' +
         '<div class="inline-row">' +
           '<span class="mono" style="font-size:14px;font-weight:700;flex:0 0 auto;">' + esc(c.id) + '</span>' +
@@ -4760,16 +4789,22 @@
     var ah = num(a.laborHours), al = num(a.laborCost), am = num(a.materialCost);
     var estLab = f.has ? f.laborCost : null, estMat = f.has ? f.matCost + f.otherLabor : null;
     var estCost = f.has ? estLab + estMat : null, actCost = (al === null && am === null) ? null : (al || 0) + (am || 0);
-    var rev = totalValue(c), estRev = estimateTotal(c);
-    var estM = estCost === null ? null : estRev - estCost, actM = actCost === null ? null : rev - actCost;
+    // Costs are pre-tax; tax is added only to the sales price, so margin uses revenue BEFORE tax.
+    var vers = c.estimateVersions || [], lv = vers[vers.length - 1] || {};
+    var estTax = Number(lv.tax) || 0, estTotal = estimateTotal(c), rev = totalValue(c);
+    var taxTyped = num(a.taxBilled);
+    var actTax = taxTyped !== null ? taxTyped : (estTotal ? Math.round(estTax * (rev / estTotal) * 100) / 100 : 0);
+    var estRevPre = estTotal - estTax, revPre = rev - actTax;
+    var estM = estCost === null ? null : estRevPre - estCost, actM = actCost === null ? null : revPre - actCost;
     return [
       {label:"Labor hours", est:f.hours || null, act:ah, fmt:"hrs", good:"low"},
       {label:"Labor cost", est:estLab, act:al, fmt:"$", good:"low"},
       {label:"Material cost (incl. travel, rentals, subs)", est:estMat, act:am, fmt:"$", good:"low"},
       {label:"Total cost", est:estCost, act:actCost, fmt:"$", good:"low", bold:true},
-      {label:"Revenue (contract + change orders)", est:estRev || null, act:rev || null, fmt:"$", good:"high"},
+      {label:"Sales tax billed", est:estTax || null, act:actTax || null, fmt:"$", good:"none"},
+      {label:"Revenue before tax (contract + change orders)", est:estRevPre || null, act:revPre || null, fmt:"$", good:"high"},
       {label:"Gross margin $", est:estM, act:actM, fmt:"$", good:"high", bold:true},
-      {label:"Gross margin %", est:(estM !== null && estRev) ? estM / estRev * 100 : null, act:(actM !== null && rev) ? actM / rev * 100 : null, fmt:"%", good:"high", bold:true}
+      {label:"Gross margin %", est:(estM !== null && estRevPre) ? estM / estRevPre * 100 : null, act:(actM !== null && revPre) ? actM / revPre * 100 : null, fmt:"%", good:"high", bold:true}
     ];
   }
   function closeoutTableHtml(c){
@@ -4777,7 +4812,7 @@
     return closeoutRows(c).map(function(r){
       var has = r.est !== null && r.act !== null, d = has ? r.act - r.est : null, cls = "", pct = "";
       if(has){
-        if(Math.abs(d) < 0.005) cls = ""; else cls = ((d > 0) === (r.good === "high")) ? "var-good" : "var-bad";
+        if(Math.abs(d) < 0.005 || r.good === "none") cls = ""; else cls = ((d > 0) === (r.good === "high")) ? "var-good" : "var-bad";
         pct = (r.fmt === "%") ? "" : (r.est ? (d >= 0 ? "+" : "−") + (Math.round(Math.abs(d / r.est) * 1000) / 10) + "%" : "—");
       }
       var dTxt = !has ? "—" : (d >= 0 ? "+" : "−") + (r.fmt === "$" ? money(Math.abs(d)) : r.fmt === "hrs" ? String(Math.round(Math.abs(d) * 10) / 10) + " hrs" : String(Math.round(Math.abs(d) * 10) / 10) + " pts");
@@ -4789,10 +4824,11 @@
     function v(x){ return (x === undefined || x === null) ? "" : String(x); }
     var f = closeoutEstimateFigures(c);
     return '<p class="section-title">Actuals vs estimate</p>' +
-      '<div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Enter the final totals. Estimate side is the latest estimate (labor hours and labor cost count field labor only — PM, travel and misc lines are counted with material). Revenue is the contract plus change orders.</div>' +
+      '<div style="font-size:12px;color:var(--ink-soft);margin-bottom:8px;">Enter the final totals. Estimate side is the latest estimate (labor hours and labor cost count field labor only — PM, travel and misc lines are counted with material). Costs are before tax; tax is added only to the sales price, so margin uses revenue before tax. Revenue is the contract plus change orders.</div>' +
       '<div class="row2"><div class="field"><label>Actual labor hours</label><input type="number" step="any" min="0" data-actual="laborHours" value="' + esc(v(a.laborHours)) + '"></div>' +
         '<div class="field"><label>Actual labor cost $</label><input type="number" step="any" min="0" data-actual="laborCost" value="' + esc(v(a.laborCost)) + '"></div></div>' +
-      '<div class="field"><label>Actual material cost $ <span style="font-weight:400;">(travel, rentals, subs, etc. count here)</span></label><input type="number" step="any" min="0" data-actual="materialCost" value="' + esc(v(a.materialCost)) + '"></div>' +
+      '<div class="row2"><div class="field"><label>Actual material cost $ <span style="font-weight:400;">(travel, rentals, subs, etc. count here)</span></label><input type="number" step="any" min="0" data-actual="materialCost" value="' + esc(v(a.materialCost)) + '"></div>' +
+        '<div class="field"><label>Sales tax billed $ <span style="font-weight:400;">(optional — blank = scaled from the estimate)</span></label><input type="number" step="any" min="0" data-actual="taxBilled" value="' + esc(v(a.taxBilled)) + '"></div></div>' +
       '<table class="actuals-tbl" style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:14px;"><thead><tr style="text-align:left;color:var(--ink-soft);font-size:11px;"><th></th><th class="num">Estimate</th><th class="num">Actual</th><th class="num">Variance</th><th class="num">%</th></tr></thead><tbody id="actualsBody">' + closeoutTableHtml(c) + '</tbody></table>' +
       (f.has ? '' : '<div class="note-empty" style="margin-bottom:10px;">This estimate has no line items, so cost comparisons show — until estimate lines exist.</div>');
   }
@@ -4845,6 +4881,12 @@
       });
     });
     // Project number override — rare, deliberate action: confirm, then type the new number.
+    host.querySelectorAll("[data-hot]").forEach(function(b){
+      b.addEventListener("click", function(){
+        c.hotness = Number(b.dataset.hot); saveCards();
+        updateSummaryBar(); renderBoard(); renderDetailKeepFocus();
+      });
+    });
     var overrideBtn = host.querySelector("#overrideProjectNumberBtn");
     if(overrideBtn){
       overrideBtn.addEventListener("click", function(){
@@ -5802,8 +5844,8 @@
       '<td class="num" style="width:104px;" data-ext="' + it.id + '">' + money(n.ext) + '</td>' +
       '<td class="num" style="width:104px;" data-price="' + it.id + '">' + money(n.price) + '</td>' +
       '<td class="num" style="width:84px;color:var(--ink-soft);" data-ltax="' + it.id + '">' + (n.tax ? money(n.tax) : '—') + '</td>' +
-      '<td style="width:132px;white-space:nowrap;"><button class="est-mv est-ne" data-act="nemenu" title="' + esc(catNeTitle(it)) + '"' + (catNeFor(it) ? '' : ' hidden') + '>≠</button>' +
-        '<button class="est-mv" data-act="catedit" title="Edit this item in the Catalog">✏️</button><button class="est-mv" data-act="tocat" title="Add this line to the Catalog">＋</button><button class="est-mv" data-act="catupd" title="Update the Catalog item from this line (everything except quantity)">↻</button>' +
+      '<td style="width:152px;white-space:nowrap;"><button class="est-mv est-ne" data-act="nemenu" title="' + esc(catNeTitle(it)) + '"' + (catNeFor(it) ? '' : ' hidden') + '>≠</button>' +
+        '<button class="est-mv" data-act="catedit" title="Edit this item in the Catalog">✏️</button><button class="est-mv" data-act="tocat" title="Add this line to the Catalog">＋</button><button class="est-mv" data-act="catupd" title="Update the Catalog item from this line (everything except quantity)">↻</button><button class="est-mv" data-act="copyline" title="Copy this line (paste it into any subsection)">📋</button>' +
         '<button class="miniremove" data-act="delitem" title="Remove line">✕</button></td></tr>';
   }
   function subHtml(u, e){
@@ -5814,17 +5856,36 @@
         '<button class="miniremove" data-act="delsub">Remove</button></div>' +
       (u.items.length ? '<table class="est-tbl"><thead><tr><th></th><th>Type</th><th>Description</th><th>Qty</th><th>Unit</th><th>Unit cost</th><th>Markup %</th><th>Tax</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Tax $</th><th></th></tr></thead><tbody>' +
         u.items.map(function(it){ return itemRowHtml(it, e); }).join("") + '</tbody></table>' : '<div class="note-empty">No lines yet.</div>') +
-      '<div class="inline-row" style="margin-top:6px;"><button class="add-row-btn" data-act="addmat">+ Material</button><button class="add-row-btn" data-act="addlab">+ Labor</button></div></div>';
+      '<div class="inline-row" style="margin-top:6px;"><button class="add-row-btn" data-act="addmat">+ Material</button><button class="add-row-btn" data-act="addlab">+ Labor</button>' + ((clipGet() && clipGet().kind === "lines") ? '<button class="add-row-btn" data-act="pastelines" title="Paste the copied line(s) here">📥 Paste line' + (clipGet().data.length > 1 ? 's (' + clipGet().data.length + ')' : '') + '</button>' : '') + '</div></div>';
   }
+  // Estimate clipboard: copy sections or lines, paste into any estimate (kept in the page and in localStorage so it survives switching projects).
+  var estClip = null;
+  function clipGet(){
+    if(estClip) return estClip;
+    try { var t = localStorage.getItem(CONFIG.EST_CLIP_KEY); if(t) estClip = JSON.parse(t); } catch(x){}
+    return estClip;
+  }
+  function clipSet(kind, data){
+    estClip = {kind:kind, data:JSON.parse(JSON.stringify(data))};
+    try { localStorage.setItem(CONFIG.EST_CLIP_KEY, JSON.stringify(estClip)); } catch(x){}
+  }
+  function cloneItem(it){ var n = JSON.parse(JSON.stringify(it)); n.id = uid(); return n; }
+  function cloneSection(sec){
+    var n = JSON.parse(JSON.stringify(sec)); n.id = uid();
+    n.subsections.forEach(function(u){ u.id = uid(); u.items.forEach(function(it){ it.id = uid(); }); });
+    return n;
+  }
+  function secGripHtml(){ return '<span class="est-grip est-sec-grip" title="Drag to reorder sections">⠿</span>'; }
   function secHtml(sec, e){
     var col = !!estCollapsed[sec.id], secT = estCalc(estFlat([sec]), e);
-    return '<div class="est-sec' + (sec.off ? ' off' : '') + '" data-sid="' + sec.id + '"><div class="est-sec-head">' +
+    return '<div class="est-sec' + (sec.off ? ' off' : '') + '" data-sid="' + sec.id + '"><div class="est-sec-head">' + secGripHtml() +
       '<button class="btn small" data-act="togsec">' + (col ? "▶" : "▼") + '</button>' +
       '<label class="checkline" title="Untick to leave this section out of the totals (an alternate, or just exploring pricing)"><input type="checkbox" data-f="secon"' + (sec.off ? '' : ' checked') + '> Include</label>' +
       (sec.off ? '<span class="alt-tag">Alternate — not in totals</span>' : '') +
       '<input class="est-title" data-f="sectitle" value="' + esc(sec.title || "") + '" placeholder="Section">' +
       '<span class="mono" style="font-weight:700;font-size:15px;" data-sectotal="' + sec.id + '">' + money(estCalc(estFlat([sec]), e).total) + '</span>' +
       '<button class="est-mv" data-act="secup" title="Move up">▲</button><button class="est-mv" data-act="secdn" title="Move down">▼</button>' +
+      '<button class="est-mv" data-act="copysec" title="Copy this section (paste it into any estimate)">📋</button><button class="est-mv" data-act="dupsec" title="Duplicate this section right here">⧉</button>' +
       '<button class="miniremove" data-act="delsec">Remove</button></div>' +
       '<div class="est-sec-sub"><input class="est-scope" data-f="secscope" value="' + esc(sec.scope || "") + '" placeholder="Section scope (e.g. (2) 2D, (7) 1D WAP, (2) 1D cam)">' +
         '<span class="est-sec-nums">Subtotal <b data-secprice="' + sec.id + '">' + money(secT.matPrice + secT.labPrice) + '</b> · Tax <b data-sectax="' + sec.id + '">' + money(secT.tax) + '</b></span></div>' +
@@ -5846,6 +5907,8 @@
         '<div class="field"><label>Total cables</label><input type="number" step="any" style="width:90px;" data-f="cables" value="' + (e.cables === null ? "" : esc(String(e.cables))) + '" placeholder="count"></div>' +
         '<div class="field"><label>Techs</label><input type="number" step="any" style="width:64px;" data-f="techs" value="' + esc(String(e.techs)) + '"></div>' +
         '<div class="field"><label>Hours / tech / day</label><input type="number" step="any" style="width:64px;" data-f="hoursPerDay" value="' + esc(String(e.hoursPerDay)) + '"></div>' +
+        ((clipGet() && clipGet().kind === "sections") ? '<button class="btn small" data-act="pastesec" title="Paste the copied section(s) at the end of this estimate" style="margin-bottom:9px;">📥 Paste section' + (clipGet().data.length > 1 ? 's' : '') + '</button>' : '') +
+        '<div class="field"><label>Tax on all material</label><label class="checkline" style="margin-top:6px;"><input type="checkbox" id="estMasterTax" data-act="mastertax"> Taxable</label></div>' +
         '<button class="btn small" data-act="clearmk" title="Remove every per-line markup so all lines follow the defaults" style="margin-bottom:9px;">Reset line markups</button>' +
         '<div style="font-size:11.5px;color:var(--ink-soft);padding-bottom:9px;max-width:380px;">Markup is added on top of cost. Tax applies to material only, never labor, and is figured on the sale price (cost + markup). A highlighted markup is a per-line override; blank follows the default. Untick Tax on a material line to exempt it.</div></div>' +
       '<div class="est-scope-wrap"><label>Job scope</label><textarea data-f="scope" placeholder="Overall scope of work for this estimate">' + esc(e.scope || "") + '</textarea></div>' +
@@ -5870,6 +5933,11 @@
         '<div title="(price - cost) / price, before tax">Gross margin<strong id="estG_margin">' + g.margin + '</strong></div>' +
         '<div>Labor sell rate<strong id="estG_sellRate">' + g.sellRate + '</strong></div></div>';
     var nb = host.querySelector(".est-body"); if(nb) nb.scrollTop = scroll;
+    var mtx = host.querySelector("#estMasterTax");
+    if(mtx){
+      var mats = estFlat(e.sections).filter(function(it){ return it.type !== "labor"; }), nt = mats.filter(function(it){ return it.taxable !== false; }).length;
+      mtx.checked = mats.length > 0 && nt === mats.length; mtx.indeterminate = nt > 0 && nt < mats.length;
+    }
     if(estFocusId){ var f = host.querySelector('[data-iid="' + estFocusId + '"] [data-f="description"]'); if(f) f.focus(); estFocusId = null; }
   }
   function estFind(el){
@@ -5936,6 +6004,24 @@
       var e = ensureEstimate(v), r = estFind(b);
       if(act === "back"){ closeEstimate(); return; }
       if(act === "toggleimport"){ estImportOpen = !estImportOpen; renderEstimate(); return; }
+      if(act === "copysec" || act === "dupsec" || act === "copyline" || act === "pastelines" || act === "pastesec"){
+        var rr = estFind(ev.target);
+        if(act === "copysec" && rr.sec){ clipSet("sections", [rr.sec]); renderEstimate(); toast("Section copied — use 📥 Paste section in any estimate"); return; }
+        if(act === "dupsec" && rr.sec){ var dc = cloneSection(rr.sec); dc.title = (dc.title || "Section") + " (copy)"; e.sections.splice(e.sections.indexOf(rr.sec) + 1, 0, dc); estSaveSoon(); renderEstimate(); toast("Section duplicated"); return; }
+        if(act === "copyline" && rr.item){ clipSet("lines", [rr.item]); renderEstimate(); toast("Line copied — use 📥 Paste line in any subsection"); return; }
+        var cl = clipGet(); if(!cl){ toast("Nothing copied yet"); return; }
+        if(act === "pastelines" && rr.sub && cl.kind === "lines"){ cl.data.forEach(function(it){ rr.sub.items.push(cloneItem(it)); }); estSaveSoon(); renderEstimate(); toast("Pasted " + cl.data.length + " line" + (cl.data.length === 1 ? "" : "s")); return; }
+        if(act === "pastesec" && cl.kind === "sections"){
+          cl.data.forEach(function(sc){ var n = cloneSection(sc); if(e.sections.some(function(x){ return String(x.title || "") === String(n.title || ""); })) n.title = (n.title || "Section") + " (copy)"; e.sections.push(n); });
+          estSaveSoon(); renderEstimate(); toast("Pasted " + cl.data.length + " section" + (cl.data.length === 1 ? "" : "s")); return;
+        }
+        return;
+      }
+      if(act === "mastertax"){
+        var mt = ev.target.closest("[data-act]"), on = !!mt.checked;
+        estFlat(e.sections).forEach(function(it){ if(it.type !== "labor") it.taxable = on; });
+        estSaveSoon(); renderEstimate(); toast(on ? "Every material line is now taxable" : "Every material line is now non-taxable"); return;
+      }
       if(act === "clearmk"){ estFlat(e.sections).forEach(function(it){ it.markup = null; }); estSaveSoon(); renderEstimate(); toast("Line markups reset — every line follows the defaults"); return; }
       if(act === "exportjson"){
         var blob = new Blob([JSON.stringify({taxRate:e.taxRate, materialMarkup:e.materialMarkup, laborMarkup:e.laborMarkup, scope:e.scope || "", cableCount:e.cables === null ? undefined : e.cables,
@@ -5989,6 +6075,38 @@
       tr.classList.add("est-dragging");
     });
     host.addEventListener("dragend", dragReset);
+    // Drag a whole section by its grip. Only the order changes (ids and contents stay), so JSON export/import is unaffected.
+    var dragSid = "";
+    function secDragClear(){ host.querySelectorAll(".est-sec-before,.est-sec-after,.est-sec-dragging").forEach(function(x){ x.classList.remove("est-sec-before", "est-sec-after", "est-sec-dragging"); }); }
+    function secDragReset(){ secDragClear(); host.querySelectorAll(".est-sec[draggable]").forEach(function(x){ x.removeAttribute("draggable"); }); dragSid = ""; }
+    host.addEventListener("mousedown", function(ev){ var g = ev.target.closest(".est-sec-grip"); if(g){ var sc = g.closest(".est-sec"); if(sc) sc.setAttribute("draggable", "true"); } });
+    host.addEventListener("mouseup", function(){ if(!dragSid) host.querySelectorAll(".est-sec[draggable]").forEach(function(x){ x.removeAttribute("draggable"); }); });
+    host.addEventListener("dragstart", function(ev){
+      var sc = ev.target.classList && ev.target.classList.contains("est-sec") ? ev.target : null;
+      if(!sc || sc.getAttribute("draggable") !== "true") return;
+      dragSid = sc.dataset.sid; ev.dataTransfer.effectAllowed = "move"; try { ev.dataTransfer.setData("text/plain", dragSid); } catch(x){}
+      sc.classList.add("est-sec-dragging");
+    });
+    host.addEventListener("dragend", secDragReset);
+    host.addEventListener("dragover", function(ev){
+      if(!dragSid) return;
+      var sc = ev.target.closest(".est-sec"); if(!sc || sc.dataset.sid === dragSid) return;
+      ev.preventDefault(); ev.dataTransfer.dropEffect = "move";
+      secDragClear(); var src = host.querySelector('.est-sec[data-sid="' + dragSid + '"]'); if(src) src.classList.add("est-sec-dragging");
+      var rc = sc.getBoundingClientRect(); sc.classList.add(ev.clientY > rc.top + rc.height / 2 ? "est-sec-after" : "est-sec-before");
+    });
+    host.addEventListener("drop", function(ev){
+      if(!dragSid) return;
+      var sc = ev.target.closest(".est-sec"); if(!sc || sc.dataset.sid === dragSid){ secDragReset(); return; }
+      ev.preventDefault();
+      var e = ensureEstimate(estVer()), rc = sc.getBoundingClientRect(), after = ev.clientY > rc.top + rc.height / 2, id = dragSid;
+      var src = e.sections.find(function(x){ return x.id === id; }), tgt = e.sections.find(function(x){ return x.id === sc.dataset.sid; });
+      secDragReset();
+      if(!src || !tgt) return;
+      e.sections.splice(e.sections.indexOf(src), 1);
+      e.sections.splice(e.sections.indexOf(tgt) + (after ? 1 : 0), 0, src);
+      estSaveSoon(); renderEstimate();
+    });
     host.addEventListener("dragover", function(ev){
       if(!dragIid) return;
       var tr = ev.target.closest("tr[data-iid]"), sub = ev.target.closest(".est-sub"); if(!sub) return;
