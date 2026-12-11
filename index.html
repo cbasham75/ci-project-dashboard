@@ -958,7 +958,7 @@
     UPDATE_CHECK_MS: 300000,          // look every 5 minutes (and when the tab comes back into view)
     UPDATE_COUNTDOWN_S: 60,           // required updates: seconds before the page reloads
     UPDATE_LATER_MS: 1800000,         // optional updates: how long "Later" hides the bar
-    APP_UPDATE_REQUIRED: true,       // set to the word true in a big release to make signed-in users reload after the countdown (the OLD page reads this from the NEW file)
+    APP_UPDATE_REQUIRED: false,       // set to the word true in a big release to make signed-in users reload after the countdown (the OLD page reads this from the NEW file)
     DIVISIONS: [["SC","Structured Cabling"],["AV","Audio Video"],["SEC","Security"],["SM","Sound Masking"]],
     DIVISION_FLAG_MAP: {scs:"SC", av:"AV", security:"SEC"},
     SUB_DEFAULTS: {materialMarkup:10},
@@ -994,7 +994,7 @@
     DEFAULT_ROLES: [{key:"billing",label:"Billing",people:["Hollie Treese"]},{key:"sales",label:"Sales",people:["Tyler Murray"]},{key:"estimates",label:"Estimates",people:["Chris Basham"]},{key:"ops",label:"Ops/Projects",people:["Hali McNair","Kerry Peace"]}],
     DEFAULT_ALERT_ROUTES: {estimateCompleteFallback:"sales"},
     // Shown small in the header so you can tell which version loaded. Bump with every delivery: whole number = big change, decimal = small change.
-    APP_VERSION: "8.0",
+    APP_VERSION: "8.1",
     CALENDAR_DEFAULT_MODE: "rolling",   // "rolling" (weeks) or "month"
     CAL_WEEKS_BEFORE: 1,                // rolling view: weeks shown before the current week
     CAL_WEEKS_AFTER: 3,                 // rolling view: weeks shown after the current week
@@ -1473,12 +1473,17 @@
 
   // The latest version's Material + Labor + Tax — what the job is worth before there's
   // a signed contract amount to point to.
-  function estimateTotal(card){
-    var versions = card.estimateVersions || [];
-    var v = versions[versions.length - 1];
-    if(!v) return 0;
-    return (Number(v.materialPrice)||0) + (Number(v.laborPrice)||0) + (Number(v.tax)||0);
+  // The selected bid: the version ticked "Selected bid" is what the card uses for value, BOM, labor hours and job margins.
+  // Cards where nothing is ticked yet fall back to the latest version, so older cards keep their numbers.
+  function bidVersionIndex(card){
+    var vs = card.estimateVersions || [], i;
+    for(i = 0; i < vs.length; i++) if(vs[i] && vs[i].selected === true) return i;
+    return vs.length - 1;
   }
+  function bidVersion(card){ return (card.estimateVersions || [])[bidVersionIndex(card)]; }
+  function hasBidSelected(card){ return (card.estimateVersions || []).some(function(v){ return v && v.selected === true; }); }
+  function verTotal(v){ return v ? (Number(v.materialPrice)||0) + (Number(v.laborPrice)||0) + (Number(v.tax)||0) : 0; }
+  function estimateTotal(card){ return verTotal(bidVersion(card)); }
 
   // What to show as "the number" for a card at a glance: the running estimate while it's
   // still being bid, the real contract (+ change orders) once it's an actual project.
@@ -1797,7 +1802,7 @@
   /* ---------------- Work order: labor hours and SOW updates ---------------- */
   // Labor hours of the latest estimate version, leaving out PM / Travel / Misc (by section and by name), then the allotted share.
   function woLaborHoursEst(c){
-    var vers = c.estimateVersions || [], v = vers[vers.length - 1];
+    var v = bidVersion(c);
     if(!v) return null;
     var re = new RegExp("\\b(" + CONFIG.WO_EXCLUDE_WORDS + ")\\b", "i");
     var total = 0, excluded = 0, has = false, est = v.estimate;
@@ -1829,7 +1834,7 @@
   }
   // Bill of materials: starts from the latest estimate's material lines (no prices), then the PM edits it freely.
   function bomFromEstimate(c){
-    var vers = c.estimateVersions || [], v = vers[vers.length - 1], out = [], idx = {};
+    var v = bidVersion(c), out = [], idx = {};
     if(!v || !v.estimate || !Array.isArray(v.estimate.sections)) return out;
     v.estimate.sections.forEach(function(sec){
       if(sec.off === true) return;
@@ -4392,7 +4397,8 @@
 
     var subtabsHtml = versions.map(function(ver, i){
       var label = "V" + (i+1) + (ver.stage ? " · " + esc(ver.stage) : "");
-      return '<button class="subtab ' + (i===activeEstimateVersion?"active":"") + '" data-vtab="' + i + '"><span class="vdot st-' + verStatus(c, i) + '"></span>' + label + '</button>';
+      var star = ver.selected === true ? '<span title="Selected bid" style="color:#b7791f;">★ </span>' : '';
+      return '<button class="subtab ' + (i===activeEstimateVersion?"active":"") + '" data-vtab="' + i + '"><span class="vdot st-' + verStatus(c, i) + '"></span>' + star + label + '<small style="display:block;font-weight:600;font-size:10.5px;opacity:.8;">' + money(verTotal(ver)) + '</small></button>';
     }).join("") + '<button class="subtab add" id="addVersionBtn">+ New version</button>';
 
     return '' +
@@ -4418,9 +4424,11 @@
           '<div class="field" style="flex:1 1 90px;"><label>Tax</label><input type="text" class="money-input" data-vfield="tax"' + (linked ? ' disabled' : '') + ' value="' + money(v.tax||0) + '"></div>' +
           '<div class="field" style="flex:1 1 80px;"><label>Hours</label><input type="number" step="0.5" data-vfield="laborHours"' + (linked ? ' disabled' : '') + ' value="' + Number(v.laborHours||0) + '"></div>' +
         '</div>' +
-        '<div class="field" style="max-width:220px;"><label>Estimate total</label>' +
-          '<div class="mono" style="font-size:16px;font-weight:700;padding:8px 0;">' + money(estimateTotal(c)) + '</div>' +
+        '<div class="field" style="max-width:260px;"><label>Estimate total (V' + (activeEstimateVersion + 1) + ')</label>' +
+          '<div class="mono" style="font-size:16px;font-weight:700;padding:8px 0;">' + money(verTotal(v)) + '</div>' +
         '</div>' +
+        '<label class="chk-row" style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:700;margin:2px 0 4px;"><input type="checkbox" id="selectBidChk"' + (v.selected === true ? ' checked' : '') + '> Selected bid <span style="font-weight:400;font-size:11.5px;color:var(--ink-soft);">(this version drives the card value, material, labor, tax, BOM and job margins)</span></label>' +
+        (hasBidSelected(c) ? '' : '<div class="note-empty" style="margin-bottom:6px;">No version selected yet — the card is using the latest version (V' + (bidVersionIndex(c) + 1) + ').</div>') +
         '<p style="font-size:11px;font-weight:700;color:var(--ink-soft);margin:14px 0 6px;">Estimator notes (V' + (activeEstimateVersion+1) + ')</p>' +
         noteLogHtml(v.notes, "v:" + activeEstimateVersion, "Add an estimator note…") +
         (versions.length > 1 ? '<div style="margin-top:10px;"><button class="miniremove" id="removeVersionBtn">Remove this version</button></div>' : '') +
@@ -5067,6 +5075,12 @@
         renderDetail();
       });
     }
+    var selBid = host.querySelector("#selectBidChk");
+    if(selBid) selBid.addEventListener("change", function(){
+      var on = selBid.checked;
+      c.estimateVersions.forEach(function(x, i){ x.selected = (on && i === activeEstimateVersion); });
+      saveCards(); renderBoard(); renderDetail();
+    });
     var openEst = host.querySelector("#openEstimateBtn");
     if(openEst) openEst.addEventListener("click", function(){ openEstimate(c.id, activeEstimateVersion); });
     var removeVersionBtn = host.querySelector("#removeVersionBtn");
@@ -5853,7 +5867,7 @@
     });
     return jobs;
   }
-  function jobList(c){ var vers = c.estimateVersions || []; return jobListOf(c, vers[vers.length - 1]); }
+  function jobList(c){ return jobListOf(c, bidVersion(c)); }
   function jobSums(jobs){
     function sum(list){ var p = 0, k = 0; list.forEach(function(j){ p += j.price; k += j.cost; }); return {price:p, cost:k, margin:p - k, pct:p ? (p - k) / p * 100 : null}; }
     return {self:sum(jobs.filter(function(j){ return j.kind === "self"; })), sub:sum(jobs.filter(function(j){ return j.kind === "sub"; })), total:sum(jobs)};
