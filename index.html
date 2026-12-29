@@ -448,6 +448,10 @@
   .est-jtab.add{border-style:dashed;color:var(--navy,#1F4E5F);align-self:flex-end;}
   .est-div{width:58px;margin-left:6px;}
   .est-roll{background:#f3f7f9;}
+  .est-phase{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;background:var(--navy,#1F4E5F);color:#fff;padding:8px 16px;margin:0 0 6px;border-radius:6px;}
+  .est-phase-v{font-size:22px;font-weight:800;}
+  .est-phase-t{font-size:22px;font-weight:800;letter-spacing:.5px;}
+  .est-phase-d{font-size:13px;opacity:.9;}
   .co-sub-row td{background:#f3f7f9;font-weight:700;}
   .co-tot-row td{background:#e6eef2;font-weight:800;border-top:2px solid var(--navy,#1F4E5F);}
   .est-ne{color:#b7791f;font-weight:800;font-size:13px;}
@@ -994,7 +998,7 @@
     DEFAULT_ROLES: [{key:"billing",label:"Billing",people:["Hollie Treese"]},{key:"sales",label:"Sales",people:["Tyler Murray"]},{key:"estimates",label:"Estimates",people:["Chris Basham"]},{key:"ops",label:"Ops/Projects",people:["Hali McNair","Kerry Peace"]}],
     DEFAULT_ALERT_ROUTES: {estimateCompleteFallback:"sales"},
     // Shown small in the header so you can tell which version loaded. Bump with every delivery: whole number = big change, decimal = small change.
-    APP_VERSION: "8.1",
+    APP_VERSION: "8.2",
     CALENDAR_DEFAULT_MODE: "rolling",   // "rolling" (weeks) or "month"
     CAL_WEEKS_BEFORE: 1,                // rolling view: weeks shown before the current week
     CAL_WEEKS_AFTER: 3,                 // rolling view: weeks shown after the current week
@@ -1008,6 +1012,7 @@
     DOC_INCLUDED_GB: 100,
     // Estimate page defaults (markup is a percent added on top of cost; tax is a percent of the sale price, cost + markup, on taxable material lines)
     ESTIMATE_DEFAULTS: {taxRate:9.75, materialMarkup:30, laborMarkup:88.89},
+    LABOR_DEFAULTS: [["cat-labor-tech","Tech",35],["cat-labor-lead","Lead",40]],   // seeded into the Catalog as labor items; the first one is the starting cost for a new labor line
     ESTIMATE_CREW: {techs:2, hoursPerDay:8},   // crew-days = labor hours / (techs x hoursPerDay)
     ESTIMATE_TAX_ON_PRICE: true, // false = figure tax on cost before markup instead
     ESTIMATE_CLAUDE_PROMPT: 'Return the estimate as ONLY a JSON object (no commentary) in exactly this shape:\n' +
@@ -1425,9 +1430,11 @@
   // Parses a user-typed money string ("$1,234.50", "1234.5", etc.) back to a plain number.
   function parseMoney(str){
     if(typeof str !== "string") return Number(str) || 0;
-    var cleaned = str.replace(/[^0-9.\-]/g, "");
+    var neg = /^\s*\(.*\)\s*$/.test(str) || /[\u2212\u2013\u2014]/.test(str);   // (500) and a typographic minus both mean negative
+    var cleaned = str.replace(/[\u2212\u2013\u2014]/g, "-").replace(/[^0-9.\-]/g, "");
     var n = parseFloat(cleaned);
-    return isNaN(n) ? 0 : n;
+    if(isNaN(n)) return 0;
+    return (neg && n > 0) ? -n : n;
   }
 
   // Rolling 30-minute time options, e.g. "8:00 AM", "8:30 AM" … stored as 24-hour "HH:MM".
@@ -1463,12 +1470,12 @@
     return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
   }
 
+  // A change order counts toward the totals once it is marked complete. Older change orders (made before this rule, no rule flag) always count so existing cards don't change.
+  function coCounts(co){ return !co || co.rule !== 2 || co.complete === true; }
+  function coCountedTotal(card){ return (card.changeOrders || []).reduce(function(sum, co){ return sum + (coCounts(co) ? (Number(co.amount) || 0) : 0); }, 0); }
+  function coPendingTotal(card){ return (card.changeOrders || []).reduce(function(sum, co){ return sum + (coCounts(co) ? 0 : (Number(co.amount) || 0)); }, 0); }
   function totalValue(card){
-    var base = Number(card.contractAmount) || 0;
-    var coTotal = (card.changeOrders || []).reduce(function(sum, co){
-      return sum + (Number(co.amount)||0);
-    }, 0);
-    return base + coTotal;
+    return (Number(card.contractAmount) || 0) + coCountedTotal(card);
   }
 
   // The latest version's Material + Labor + Tax — what the job is worth before there's
@@ -3398,8 +3405,8 @@
   function billingRowData(c, from, to){
     var contract = Number(c.contractAmount) || 0;
     var cos = c.changeOrders || [];
-    var coApproved = cos.filter(function(co){ return co.approved; }).reduce(function(s, co){ return s + (Number(co.amount) || 0); }, 0);
-    var coUnbilled = cos.filter(function(co){ return co.approved && !co.billed; }).reduce(function(s, co){ return s + (Number(co.amount) || 0); }, 0);
+    var coApproved = cos.filter(function(co){ return co.approved && coCounts(co); }).reduce(function(s, co){ return s + (Number(co.amount) || 0); }, 0);
+    var coUnbilled = cos.filter(function(co){ return co.approved && !co.billed && coCounts(co); }).reduce(function(s, co){ return s + (Number(co.amount) || 0); }, 0);
     var total = contract + coApproved;
     var today = formatDateISO(new Date());
     var items = (c.pm && c.pm.billing) || [];
@@ -3759,7 +3766,7 @@
         (c.changeOrders || []).forEach(function(co){
           if(co.coDueDate === dateStr){
             var coValue = Number(co.amount)||0;
-            var fulfilled = !!(co.description && co.description.trim() && coValue > 0);
+            var fulfilled = !!(co.description && co.description.trim() && coValue !== 0);
             var label = esc(c.projectName || "Untitled") + " / " + esc(c.id) + " · " + esc(co.num);
             bubbles += '<button type="button" class="cal-bubble ' + plainBubbleClass(c, fulfilled) + '" data-open-card="' + c.id + '" data-mv="co" data-mvid="' + esc(c.id) + '" data-mvx="' + esc(co.num) + '" title="' + label + '">' + label + '</button>';
           }
@@ -4158,9 +4165,9 @@
   }
 
   function summaryBarHtml(c){
-    var coTotal = (c.changeOrders||[]).reduce(function(s,co){ return s+(Number(co.amount)||0); },0);
+    var coTotal = coCountedTotal(c), coPend = (c.changeOrders || []).some(function(co){ return !coCounts(co); }) ? coPendingTotal(c) : null;
     return '<div>Contract amount<strong>' + money(c.contractAmount) + '</strong></div>' +
-      '<div>Change orders<strong>' + money(coTotal) + '</strong></div>' +
+      '<div>Change orders<strong>' + money(coTotal) + '</strong>' + (coPend !== null ? '<span style="display:block;font-size:10.5px;color:var(--ink-soft);font-weight:600;" title="Counts once marked complete">pending ' + money(coPend) + '</span>' : '') + '</div>' +
       '<div>' + (COLUMNS.findIndex(function(k){ return k.key === c.status; }) < COLUMNS.findIndex(function(k){ return k.key === "project_created"; }) ? "Estimate value" : "Total value") + '<strong>' + money(tileValue(c)) + '</strong></div>' +
       '<div>% complete<strong>' + (Number(c.pm.percentComplete)||0) + '%</strong></div>' +
       '<div>Hotness<strong style="font-size:14px;" title="' + esc(CONFIG.HOTNESS_LABELS[hotOf(c)] || "") + '">' + hotPeppers(hotOf(c)) + '</strong></div>';
@@ -4759,7 +4766,8 @@
       var collapsed = !!collapsedCO[i];
       var coValue = Number(co.amount)||0;
       var head = '<div class="subhead"><span class="badge">' + esc(co.num) + '</span>' +
-        (co.complete ? '<span class="badge" style="background:var(--green);color:#fff;" title="' + esc((co.completedBy || "") + (co.completedAt ? " — " + new Date(co.completedAt).toLocaleString() : "")) + '">✔ Complete</span>' : '') +
+        (!co.complete && co.rule === 2 ? '<span class="badge" style="background:#b7791f;color:#fff;" title="Counts toward the card totals once you mark it complete">Pending</span>' : '') +
+        (co.complete ? '<span class="badge" style="background:var(--green);color:#fff;" title=""' + esc((co.completedBy || "") + (co.completedAt ? " — " + new Date(co.completedAt).toLocaleString() : "")) + '">✔ Complete</span>' : '') +
         '<div style="display:flex;gap:8px;align-items:center;">' +
           (co.complete ? '<button type="button" class="btn small" data-reopen-co="' + i + '">↩ Reopen</button>' : '') +
           '<button type="button" class="btn small" data-toggle-co="' + i + '">' + (collapsed ? "▸ Expand" : "▾ Collapse") + '</button>' +
@@ -5549,7 +5557,7 @@
     if(addCo){
       addCo.addEventListener("click", function(){
         var n = c.changeOrders.length + 1;
-        c.changeOrders.push({num:"CO" + n, coInstructions:"", coDueDate:"", description:"", amount:0, notes:[], timestamp:null, sent:false, sentTo:"", billed:false, approved:false, approvedBy:""});
+        c.changeOrders.push({rule:2, complete:false, num:"CO" + n, coInstructions:"", coDueDate:"", description:"", amount:0, notes:[], timestamp:null, sent:false, sentTo:"", billed:false, approved:false, approvedBy:""});
         saveCards();
         renderBoard();
         renderDetail();
@@ -5580,6 +5588,15 @@
     function coSave(i, block){
       Object.assign(c.changeOrders[i], readRow(block, ["amount"]));
     }
+    // Typing in a change order saves as you leave the field — no need to hit Save for the amount to count.
+    host.querySelectorAll("#coList .subcard [data-field]").forEach(function(el){
+      if(el.dataset.coCheckbox !== undefined) return;
+      el.addEventListener("change", function(){
+        var blk = el.closest(".subcard"), i = Number(blk && blk.dataset.rowIndex);
+        if(isNaN(i) || !c.changeOrders[i]) return;
+        coSave(i, blk); saveCards(); updateSummaryBar(); renderBoard();
+      });
+    });
     host.querySelectorAll("[data-save-co]").forEach(function(btn){
       btn.addEventListener("click", function(){
         var i = Number(btn.dataset.saveCo);
@@ -6008,6 +6025,7 @@
       '<td style="width:26px;text-align:center;"><span class="est-grip" title="Drag to reorder, or drop onto another subsection">⠿</span></td>' +
       '<td style="width:96px;"><select class="compact-input" data-f="type"><option value="material"' + (lab ? '' : ' selected') + '>Material</option><option value="labor"' + (lab ? ' selected' : '') + '>Labor</option></select></td>' +
       '<td><input class="compact-input" type="text" data-f="description" value="' + esc(it.description || "") + '" placeholder="Description"></td>' +
+      '<td style="width:120px;"><input class="compact-input" type="text" data-f="partNumber" value="' + esc(it.partNumber || "") + '" placeholder="Part #"></td>' +
       '<td style="width:84px;"><input class="compact-input" type="number" step="any" data-f="qty" value="' + esc(String(it.qty)) + '"></td>' +
       '<td style="width:64px;">' + (lab ? '<span style="color:var(--ink-soft);">hr</span>' : '<input class="compact-input" type="text" data-f="unit" value="' + esc(it.unit || "") + '">') + '</td>' +
       '<td style="width:104px;"><input class="compact-input" type="number" step="any" data-f="unitCost" value="' + esc(String(it.unitCost)) + '"></td>' +
@@ -6026,7 +6044,7 @@
         '<span class="mono" style="font-weight:700;" data-subtotal="' + u.id + '">' + money(estCalc(u.items, e).total) + '</span>' +
         '<button class="est-mv" data-act="subup" title="Move up">▲</button><button class="est-mv" data-act="subdn" title="Move down">▼</button>' +
         '<button class="miniremove" data-act="delsub">Remove</button></div>' +
-      (u.items.length ? '<table class="est-tbl"><thead><tr><th></th><th>Type</th><th>Description</th><th>Qty</th><th>Unit</th><th>Unit cost</th><th>Markup %</th><th>Tax</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Tax $</th><th></th></tr></thead><tbody>' +
+      (u.items.length ? '<table class="est-tbl"><thead><tr><th></th><th>Type</th><th>Description</th><th>Part #</th><th>Qty</th><th>Unit</th><th>Unit cost</th><th>Markup %</th><th>Tax</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Tax $</th><th></th></tr></thead><tbody>' +
         u.items.map(function(it){ return itemRowHtml(it, e); }).join("") + '</tbody></table>' : '<div class="note-empty">No lines yet.</div>') +
       '<div class="inline-row" style="margin-top:6px;"><button class="add-row-btn" data-act="addmat">+ Material</button><button class="add-row-btn" data-act="addlab">+ Labor</button>' + ((clipGet() && clipGet().kind === "lines") ? '<button class="add-row-btn" data-act="pastelines" title="Paste the copied line(s) here">📥 Paste line' + (clipGet().data.length > 1 ? 's (' + clipGet().data.length + ')' : '') + '</button>' : '') + '</div></div>';
   }
@@ -6090,6 +6108,7 @@
       '<div class="est-head"><button class="btn back-btn" data-act="back">← Back to card</button>' +
         '<h2>Estimate — ' + esc(c.projectName || "Untitled") + ' <span class="mono" style="font-weight:400;color:var(--ink-soft);">' + esc(c.id) + ' · V' + (estCtx.vi + 1) + (v.stage ? " · " + esc(v.stage) : "") + '</span></h2>' +
         '<button class="btn small" data-act="toggleimport">⬆ Import JSON</button><button class="btn small" data-act="exportjson">⬇ Export JSON</button></div>' +
+      '<div class="est-phase"><span class="est-phase-v">V' + (estCtx.vi + 1) + '</span><span class="est-phase-t">' + (rv.stage ? esc(rv.stage) : '<em style="font-weight:400;">No phase set</em>') + '</span>' + (rv.description ? '<span class="est-phase-d">' + esc(rv.description) + '</span>' : '') + (rv.selected === true ? '<span class="est-phase-d" title="Selected bid">★ Selected bid</span>' : '') + '</div>' +
       jobTabsHtml(c, rv) +
       '<div class="est-set">' +
         (isSub ? '<div class="field"><label>Sub (company)</label><input type="text" style="width:170px;" data-f="subname" value="' + esc(e.name || "") + '" placeholder="Who is the sub?"></div>' +
@@ -6152,7 +6171,7 @@
     var lab = String(it.type || "").toLowerCase().indexOf("lab") === 0;
     function num(){ for(var k = 0; k < arguments.length; k++){ var x = it[arguments[k]]; if(x !== undefined && x !== null && x !== "" && !isNaN(Number(x))) return Number(x); } return 0; }
     var mk = (it.markup === undefined || it.markup === null || it.markup === "" || isNaN(Number(it.markup))) ? null : Number(it.markup);
-    return {id:uid(), type: lab ? "labor" : "material", description:String(it.description || it.name || ""), qty:num("qty","quantity","hours"), unit: lab ? "hr" : String(it.unit || "ea"), unitCost:num("unitCost","cost","rate"), markup:mk, taxable: lab ? true : !(it.taxable === false || String(it.taxable).toLowerCase() === "false" || it.taxable === 0)};
+    return {id:uid(), partNumber:String(it.partNumber || it.partNo || it.mpn || ""), type: lab ? "labor" : "material", description:String(it.description || it.name || ""), qty:num("qty","quantity","hours"), unit: lab ? "hr" : String(it.unit || "ea"), unitCost:num("unitCost","cost","rate"), markup:mk, taxable: lab ? true : !(it.taxable === false || String(it.taxable).toLowerCase() === "false" || it.taxable === 0)};
   }
   function estParseImport(txt){
     var data = JSON.parse(txt);
@@ -6252,7 +6271,7 @@
       if(act === "clearmk"){ estFlat(e.sections).forEach(function(it){ it.markup = null; }); estSaveSoon(); renderEstimate(); toast("Line markups reset — every line follows the defaults"); return; }
       if(act === "exportjson"){
         function secsOut(list, withDiv){ return list.map(function(sec){ return {title:sec.title, scope:sec.scope || "", division:(withDiv && sec.division) ? sec.division : undefined, include:(sec.off ? false : undefined), subsections:sec.subsections.map(function(u){ return {title:u.title, items:u.items.map(function(it){
-            var o = {type:it.type, description:it.description, qty:it.qty, unit:it.unit, unitCost:it.unitCost}; if(it.markup !== null && it.markup !== undefined) o.markup = it.markup; if(it.taxable === false && it.type !== "labor") o.taxable = false; return o; })}; })}; }); }
+            var o = {type:it.type, description:it.description, qty:it.qty, unit:it.unit, unitCost:it.unitCost}; if(it.partNumber) o.partNumber = it.partNumber; if(it.markup !== null && it.markup !== undefined) o.markup = it.markup; if(it.taxable === false && it.type !== "labor") o.taxable = false; return o; })}; })}; }); }
         var me = estRealVer().estimate;
         var blob = new Blob([JSON.stringify({taxRate:me.taxRate, materialMarkup:me.materialMarkup, laborMarkup:me.laborMarkup, scope:me.scope || "", cableCount:me.cables === null ? undefined : me.cables,
           sections:secsOut(me.sections, true),
@@ -6284,7 +6303,7 @@
       else if(act === "subup") moveIn(r.sec.subsections, r.sub, -1);
       else if(act === "subdn") moveIn(r.sec.subsections, r.sub, 1);
       else if(act === "addmat" || act === "addlab"){
-        var lab = act === "addlab", it = {id:uid(), type: lab ? "labor" : "material", description:"", qty:1, unit: lab ? "hr" : "ea", unitCost:0, markup:null};
+        var lab = act === "addlab", it = {id:uid(), type: lab ? "labor" : "material", description:"", qty:1, unit: lab ? "hr" : "ea", unitCost: lab ? CONFIG.LABOR_DEFAULTS[0][2] : 0, markup:null};
         r.sub.items.push(it); estFocusId = it.id;
       }
       else if(act === "delitem") r.sub.items.splice(r.sub.items.indexOf(r.item), 1);
@@ -6379,8 +6398,9 @@
       else if(f === "subtitle" && r.sub) r.sub.title = val;
       else if(r.item){
         var it = r.item;
-        if(f === "type"){ it.type = val; it.unit = val === "labor" ? "hr" : (it.unit && it.unit !== "hr" ? it.unit : "ea"); rerender = true; }
+        if(f === "type"){ it.type = val; if(val === "labor" && !Number(it.unitCost)) it.unitCost = CONFIG.LABOR_DEFAULTS[0][2]; it.unit = val === "labor" ? "hr" : (it.unit && it.unit !== "hr" ? it.unit : "ea"); rerender = true; }
         else if(f === "description") it.description = val;
+        else if(f === "partNumber") it.partNumber = val;
         else if(f === "unit") it.unit = val;
         else if(f === "qty" || f === "unitCost") it[f] = parseFloat(val) || 0;
         else if(f === "markup"){
@@ -6452,6 +6472,14 @@
       from += step;
     }
     catalog = all.map(function(x){ return normCatItem(x.data); });
+    // Tech and Lead labor rates live in the Catalog (fixed ids, so this only ever adds them once).
+    var seed = [];
+    CONFIG.LABOR_DEFAULTS.forEach(function(d){
+      if(catalog.some(function(c){ return c.id === d[0]; })) return;
+      var n = blankCatItem(); n.id = d[0]; n.description = d[1]; n.type = "labor"; n.unit = "hr"; n.unitCost = d[2]; n.taxable = true; n.category = "Labor"; n.priceDate = formatDateISO(new Date()); n.priceSource = "Default labor rate";
+      catalog.push(n); seed.push(n);
+    });
+    if(seed.length){ try { await saveCatItemsRemote(seed); } catch(e){ console.error("Labor defaults not saved", e); } }
   }
   function catRow(it){ return {id:it.id, part_number:it.partNumber || "", data:it, updated_at:new Date().toISOString()}; }
   function saveCatItemsRemote(items){
@@ -6746,7 +6774,7 @@
     var dsc = String(it.description || "").trim().toLowerCase();
     var ex = catalog.find(function(c){ return String(c.description || "").trim().toLowerCase() === dsc; });
     if(ex){ it.catId = ex.id; toast("Already in the Catalog — use ↻ to update it, or ✏️ to edit it"); return; }
-    var pn = prompt("Manufacturer part number for the Catalog (optional):", "");
+    var pn = it.partNumber ? it.partNumber : prompt("Manufacturer part number for the Catalog (optional):", "");
     if(pn === null) return;
     var n = blankCatItem();
     n.description = it.description.trim(); n.type = it.type; n.unit = it.unit || (it.type === "labor" ? "hr" : "ea"); n.unitCost = it.unitCost || 0;
@@ -6764,7 +6792,7 @@
       // Let the box finish its own pending edit first (the typed search text), so it can't overwrite the catalog fill afterward.
       try { el.blur(); } catch(e){}
       it.description = cat.description; it.type = cat.type === "labor" ? "labor" : "material"; it.unit = it.type === "labor" ? "hr" : (cat.unit || "ea");
-      it.unitCost = Number(cat.unitCost) || 0; if(it.type !== "labor") it.taxable = cat.taxable !== false; it.catId = cat.id;
+      it.unitCost = Number(cat.unitCost) || 0; if(it.type !== "labor") it.taxable = cat.taxable !== false; it.catId = cat.id; it.partNumber = cat.partNumber || "";
       estSaveSoon(); estFocusId = it.id; renderEstimate(); toast("Filled from the Catalog");
     }
     function draw(){
@@ -6795,7 +6823,13 @@
       if(e.key === "ArrowDown"){ e.preventDefault(); sel = (sel + 1) % items.length; draw(); }
       else if(e.key === "ArrowUp"){ e.preventDefault(); sel = (sel - 1 + items.length) % items.length; draw(); }
       else if(e.key === "Enter"){ e.preventDefault(); pick(sel); }
-      else if(e.key === "Escape" || e.key === "Tab"){ close(); }
+      else if(e.key === "Tab"){
+        // Tab walks down the suggestions (Shift+Tab walks up); Enter picks. Past the last one, Tab moves on to the next field.
+        if(e.shiftKey){ if(sel > 0){ e.preventDefault(); sel--; draw(); } else close(); }
+        else if(sel < items.length - 1){ e.preventDefault(); sel++; draw(); }
+        else close();
+      }
+      else if(e.key === "Escape"){ close(); }
     }, true);
     document.addEventListener("click", function(e){ if(pop && !pop.contains(e.target) && e.target !== inp) close(); });
   })();
@@ -7506,7 +7540,7 @@
       (p.items || []).forEach(function(pi){
         var c = catalog.find(function(x){ return x.id === pi.catId; }); if(!c){ missing++; return; }
         var lab = c.type === "labor";
-        sub.items.push({id:uid(), type:lab ? "labor" : "material", description:c.description, qty:(Number(pi.qty) || 0) * mult, unit:lab ? "hr" : (c.unit || "ea"), unitCost:Number(c.unitCost) || 0, markup:null, taxable:lab ? true : c.taxable !== false});
+        sub.items.push({id:uid(), partNumber:c.partNumber || "", type:lab ? "labor" : "material", description:c.description, qty:(Number(pi.qty) || 0) * mult, unit:lab ? "hr" : (c.unit || "ea"), unitCost:Number(c.unitCost) || 0, markup:null, taxable:lab ? true : c.taxable !== false});
       });
       sec.subsections.push(sub); estSaveSoon(); renderEstimate(); done();
       toast("Added " + p.name + " (" + sub.items.length + " lines)" + (missing ? " — " + missing + " item(s) no longer in the Catalog were skipped" : ""));
